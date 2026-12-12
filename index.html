@@ -1,0 +1,3340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>ChromaPDF — 30-Mode Professional PDF Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --viewer-bg: #e5e7eb;
+      --page-filter: none;
+      --page-tint: transparent;
+      --page-tint-blend: multiply;
+      --page-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+      --ui-surface: #ffffff;
+      --ui-border: #e5e7eb;
+      --ui-text: #111827;
+      --ui-muted: #6b7280;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      height: 100dvh;
+      width: 100%;
+      font-family: var(--font-sans);
+      background: #f3f4f6;
+      color: #111827;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    #viewer-stage {
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x pan-y;
+    }
+
+    /* Viewer Stage */
+    #viewer-stage {
+      background-color: var(--viewer-bg);
+      transition: background-color 0.25s ease;
+    }
+
+    .pdf-page-wrapper {
+      position: relative;
+      margin: 0 auto 20px auto;
+      background: #ffffff;
+      box-shadow: var(--page-shadow);
+      border-radius: 4px;
+      overflow: hidden;
+      transition: box-shadow 0.25s ease;
+    }
+
+    .pdf-page-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      filter: var(--page-filter);
+      transition: filter 0.22s ease;
+    }
+
+    .pdf-page-tint {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: var(--page-tint);
+      mix-blend-mode: var(--page-tint-blend);
+      transition: background 0.22s ease;
+      z-index: 2;
+    }
+
+
+    .pdf-link-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .pdf-link-item {
+      position: absolute;
+      pointer-events: auto;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: background-color 0.15s ease, outline-color 0.15s ease;
+      display: block;
+      text-decoration: none;
+    }
+
+    .pdf-link-item:hover {
+      background-color: rgba(37, 99, 235, 0.22);
+      outline: 1.5px solid rgba(37, 99, 235, 0.75);
+    }
+
+    body.highlight-links .pdf-link-item {
+      background-color: rgba(59, 130, 246, 0.14);
+      outline: 1px dashed rgba(59, 130, 246, 0.7);
+    }
+
+    body.highlight-links .pdf-link-item.is-internal {
+      background-color: rgba(16, 185, 129, 0.15);
+      outline: 1px dashed rgba(16, 185, 129, 0.75);
+    }
+
+    body.highlight-links .pdf-link-item.is-detected {
+      background-color: rgba(245, 158, 11, 0.14);
+      outline: 1px dashed rgba(245, 158, 11, 0.75);
+    }
+
+    .page-jump-flash {
+      animation: pageFlash 0.9s ease;
+    }
+
+    @keyframes pageFlash {
+      0% { outline: 3px solid rgba(37, 99, 235, 0.9); outline-offset: 2px; }
+      100% { outline: 3px solid rgba(37, 99, 235, 0); outline-offset: 6px; }
+    }
+
+    /* Fullscreen Immersive Mode (works both with Native Fullscreen & CSS fallback) */
+    body.immersive-fullscreen #top-header {
+      display: none !important;
+    }
+
+    body.immersive-fullscreen #main-workspace {
+      height: 100vh !important;
+      height: 100dvh !important;
+    }
+
+    body.immersive-fullscreen #fs-floating-bar {
+      display: flex !important;
+    }
+
+    body.immersive-fullscreen #floating-zoom-pill {
+      display: none !important;
+    }
+
+    /* Custom thin scrollbars */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(107, 114, 128, 0.38);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(107, 114, 128, 0.62);
+    }
+
+    /* Mode card active ring */
+    .mode-card {
+      transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .mode-card:hover {
+      transform: translateY(-1px);
+    }
+    .mode-card.active {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22);
+      background-color: #eff6ff;
+    }
+
+    /* Floating tooltip for links */
+    #link-tooltip {
+      position: fixed;
+      z-index: 90;
+      pointer-events: none;
+      max-width: min(360px, 85vw);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+    #link-tooltip.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* AI Lasso Selection Overlay */
+    #ai-lasso-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* Voice pulse animation */
+    @keyframes voicePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+      50% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+    }
+    .voice-listening {
+      animation: voicePulse 1.3s infinite;
+    }
+
+    /* Dropzone overlay */
+    #drag-overlay {
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+    #drag-overlay.active {
+      pointer-events: auto;
+      opacity: 1;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-[100dvh] w-screen overflow-hidden select-none">
+
+  <!-- Hidden File Input supporting PC, Mac, Android, iOS -->
+  <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" class="hidden" />
+
+  <!-- Top Navigation & Toolbar (Responsive: 2 compact rows on phone when PDF open, 1 row on desktop) -->
+  <header id="top-header" class="min-h-[56px] py-1.5 md:py-0 md:h-14 bg-white border-b border-gray-200 px-2 sm:px-4 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 shrink-0 z-30 shadow-sm">
+    <!-- Left: Brand + Open File + Sidebar Toggle -->
+    <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <button id="btn-toggle-sidebar" title="Outline & Links" class="p-2 rounded-lg text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition hidden">
+        <i data-lucide="panel-left" class="w-4 h-4"></i>
+      </button>
+
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="book-open" class="w-4 h-4"></i>
+        </div>
+        <div class="min-w-0 hidden sm:block">
+          <div class="text-sm font-semibold text-gray-900 leading-tight truncate">ChromaPDF</div>
+          <div id="header-filename" class="text-[11px] text-gray-500 truncate max-w-[160px] md:max-w-[220px]">No file loaded</div>
+        </div>
+      </div>
+
+      <button id="btn-open-pdf" class="ml-1 inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium transition shadow-sm shrink-0">
+        <i data-lucide="folder-open" class="w-4 h-4"></i>
+        <span>Open PDF</span>
+      </button>
+
+    </div>
+
+    <!-- Center: Page Navigation & Zoom (Row 2 full-width on phone, inline center on desktop) -->
+    <div id="doc-controls" class="hidden order-3 md:order-2 w-full md:w-auto pt-1.5 md:pt-0 border-t border-gray-100 md:border-0 items-center justify-between md:justify-center gap-1.5 sm:gap-2">
+      <!-- Page Nav -->
+      <div class="flex items-center bg-gray-100 rounded-lg p-0.5">
+        <button id="btn-prev-page" title="Previous Page" class="p-1.5 rounded-md text-gray-700 hover:bg-white hover:shadow-sm transition disabled:opacity-35">
+          <i data-lucide="chevron-left" class="w-4 h-4"></i>
+        </button>
+        <div class="flex items-center px-1.5 text-xs font-medium text-gray-700">
+          <input id="input-page-num" type="number" min="1" value="1" aria-label="Current page" class="w-10 text-center bg-white border border-gray-200 rounded py-0.5 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+          <span class="mx-1 text-gray-400">/</span>
+          <span id="label-page-count" class="text-gray-600">0</span>
+        </div>
+        <button id="btn-next-page" title="Next Page" class="p-1.5 rounded-md text-gray-700 hover:bg-white hover:shadow-sm transition disabled:opacity-35">
+          <i data-lucide="chevron-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Zoom (Always visible on all screen sizes) -->
+      <div class="flex items-center bg-gray-100 rounded-lg p-0.5">
+        <button id="btn-zoom-out" title="Zoom Out (-)" class="p-1.5 rounded-md text-gray-700 hover:bg-white hover:shadow-sm transition">
+          <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+        </button>
+        <button id="btn-zoom-fit" title="Reset / Fit Width" class="px-1.5 sm:px-2 py-1 text-xs font-semibold text-gray-700 hover:bg-white rounded-md transition min-w-[44px] sm:min-w-[50px] tabular-nums">
+          100%
+        </button>
+        <button id="btn-zoom-in" title="Zoom In (+)" class="p-1.5 rounded-md text-gray-700 hover:bg-white hover:shadow-sm transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+
+      <!-- Rotate -->
+      <button id="btn-rotate" title="Rotate 90°" class="inline-flex p-1.5 sm:p-2 rounded-lg text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition">
+        <i data-lucide="rotate-cw" class="w-4 h-4"></i>
+      </button>
+
+      <!-- Highlight Links -->
+      <button id="btn-highlight-links" title="Highlight All Hyperlinks" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition">
+        <i data-lucide="link-2" class="w-3.5 h-3.5"></i>
+        <span class="hidden xl:inline">Links</span>
+        <span id="badge-link-count" class="px-1.5 py-0.2 rounded-full bg-white text-gray-700 text-[10px] font-semibold">0</span>
+      </button>
+
+      <!-- AI Page Content Analyser (also triggered by Triple-Tap on any page) -->
+      <button id="btn-ai-analyse" title="Circle Area to Explain with Gemini / ChatGPT (or Triple-Tap anywhere on PDF)" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">AI Analyse</span>
+      </button>
+    </div>
+
+    <!-- Right: Mode Picker + Fullscreen -->
+    <div class="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
+      <button id="btn-header-ai-keys" title="AI Integration — Save API Keys Permanently" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition">
+        <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+        <span>AI Integration</span>
+      </button>
+
+      <button id="btn-open-modes" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs sm:text-sm font-medium transition">
+        <span id="active-mode-dot" class="w-3 h-3 rounded-full border border-black/15 shrink-0" style="background:#ffffff"></span>
+        <span id="active-mode-label" class="max-w-[90px] sm:max-w-[130px] truncate">Original</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 hidden sm:inline">30</span>
+      </button>
+
+      <button id="btn-fullscreen" title="Fullscreen Mode (F)" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 text-white text-xs sm:text-sm font-medium transition">
+        <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">Full Screen</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div id="main-workspace" class="flex-1 flex relative overflow-hidden">
+
+    <!-- Left Sidebar: Outline & All Detected Hyperlinks -->
+    <aside id="left-sidebar" class="hidden w-72 max-w-[82vw] bg-white border-r border-gray-200 flex-col shrink-0 z-20 absolute md:relative inset-y-0 left-0 shadow-xl md:shadow-none">
+      <div class="p-2.5 border-b border-gray-200 flex items-center justify-between gap-1">
+        <div class="flex bg-gray-100 rounded-lg p-0.5 flex-1">
+          <button id="tab-outline" class="flex-1 text-xs font-semibold py-1.5 rounded-md bg-white text-gray-900 shadow-sm transition">Outline</button>
+          <button id="tab-links" class="flex-1 text-xs font-semibold py-1.5 rounded-md text-gray-600 hover:text-gray-900 transition">Links (<span id="sidebar-link-count">0</span>)</button>
+        </div>
+        <button id="btn-close-sidebar" class="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Outline Content -->
+      <div id="panel-outline" class="flex-1 overflow-y-auto p-2.5 space-y-1 text-sm"></div>
+
+      <!-- Links Directory Content -->
+      <div id="panel-links" class="hidden flex-1 overflow-y-auto p-2.5 space-y-2 text-xs"></div>
+
+      <!-- Auto-detect plain text URLs toggle -->
+      <div class="p-3 border-t border-gray-200 bg-gray-50 flex items-center justify-between gap-2">
+        <label for="chk-auto-links" class="text-xs font-medium text-gray-700 cursor-pointer">Auto-link plain text URLs</label>
+        <input id="chk-auto-links" type="checkbox" checked class="w-4 h-4 rounded accent-blue-600 cursor-pointer" />
+      </div>
+    </aside>
+
+    <!-- Center PDF Viewer Stage -->
+    <main id="viewer-stage" class="flex-1 overflow-auto relative">
+
+      <!-- Welcome / Upload State -->
+      <section id="welcome-screen" class="w-full max-w-3xl mx-auto px-3 sm:px-6 py-5 sm:py-10">
+        <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 sm:p-9 text-center">
+          <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-3.5 sm:mb-5 border border-blue-100">
+            <i data-lucide="file-text" class="w-6 h-6 sm:w-8 sm:h-8"></i>
+          </div>
+
+          <h1 class="text-xl sm:text-3xl font-bold text-gray-900 tracking-tight">
+            Professional 30-Mode PDF Viewer
+          </h1>
+          <p class="mt-2 text-xs sm:text-base text-gray-600 max-w-xl mx-auto leading-relaxed">
+            Works seamlessly on phone and computer. Open any PDF from your device with 30 reading modes, smooth zoom, manual full-screen, and clickable hyperlinks.
+          </p>
+
+          <!-- Primary Drop / Browse Area -->
+          <div id="drop-zone-card" class="mt-5 sm:mt-7 border-2 border-dashed border-gray-300 hover:border-blue-500 rounded-xl p-4 sm:p-8 bg-gray-50/70 hover:bg-blue-50/30 transition cursor-pointer">
+            <div class="flex flex-col items-center">
+              <i data-lucide="upload-cloud" class="w-8 h-8 sm:w-9 sm:h-9 text-blue-600 mb-2"></i>
+              <p class="text-sm sm:text-base font-semibold text-gray-900">
+                Choose a PDF from Phone or Computer
+              </p>
+              <p class="text-[11px] sm:text-xs text-gray-500 mt-1">
+                Tap below or drag &amp; drop a PDF here — 100% private in your browser
+              </p>
+              <div class="mt-4 sm:mt-5 w-full sm:w-auto flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2.5">
+                <button id="btn-welcome-browse" type="button" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition">
+                  <i data-lucide="folder-open" class="w-4 h-4"></i>
+                  Browse Device for PDF
+                </button>
+                <button id="btn-load-sample" type="button" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 text-sm font-medium transition">
+                  <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                  Try Sample PDF (with Links)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick Mode Preview Strip -->
+          <div class="mt-7 text-left">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-xs font-semibold uppercase tracking-wider text-gray-500">Quick-Pick Reading Mode (30 Available)</span>
+              <button id="btn-welcome-all-modes" type="button" class="text-xs font-semibold text-blue-600 hover:text-blue-700">Browse all 30 modes &rarr;</button>
+            </div>
+            <div id="welcome-quick-modes" class="grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Loading Indicator -->
+      <div id="loading-overlay" class="hidden absolute inset-0 bg-white/80 backdrop-blur-sm z-30 flex-col items-center justify-center gap-3">
+        <div class="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div>
+        <div id="loading-text" class="text-sm font-medium text-gray-700">Loading PDF...</div>
+      </div>
+
+      <!-- Pages Container -->
+      <div id="pages-container" class="hidden min-w-full w-fit py-5 px-2.5 sm:px-6"></div>
+
+    </main>
+
+    <!-- Right Slide-Over Drawer: 30 Reading Modes -->
+    <aside id="mode-drawer" class="hidden fixed inset-y-0 right-0 w-full sm:w-96 sm:max-w-[92vw] bg-white border-l border-gray-200 shadow-2xl z-50 flex-col">
+      <div class="p-4 border-b border-gray-200 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-bold text-gray-900">Reading Modes</h2>
+          <p class="text-xs text-gray-500">30 visual themes — full screen is manual</p>
+        </div>
+        <button id="btn-close-modes" class="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Search & Category Filters -->
+      <div class="p-3 border-b border-gray-100 space-y-2.5 bg-gray-50/80">
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input id="input-mode-search" type="text" placeholder="Search 30 modes (e.g. dark, yellow, b&amp;w, e-ink)..." class="w-full pl-9 pr-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <!-- Category Filter Pills -->
+        <div id="mode-category-pills" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
+      </div>
+
+      <!-- Mode Grid -->
+      <div id="mode-grid" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-2 content-start"></div>
+
+      <!-- Fine-Tune Brightness & Contrast Footer -->
+      <div class="p-3 border-t border-gray-200 bg-gray-50 space-y-2">
+        <div class="flex items-center justify-between text-[11px] font-medium text-gray-600">
+          <span>Brightness: <strong id="val-brightness" class="text-gray-900">100%</strong></span>
+          <button id="btn-reset-tune" class="text-blue-600 hover:underline font-semibold">Reset</button>
+        </div>
+        <input id="range-brightness" type="range" min="60" max="135" value="100" class="w-full h-1.5 bg-gray-200 rounded-lg accent-blue-600 cursor-pointer" />
+        <div class="flex items-center justify-between text-[11px] font-medium text-gray-600">
+          <span>Contrast: <strong id="val-contrast" class="text-gray-900">100%</strong></span>
+        </div>
+        <input id="range-contrast" type="range" min="70" max="150" value="100" class="w-full h-1.5 bg-gray-200 rounded-lg accent-blue-600 cursor-pointer" />
+      </div>
+    </aside>
+
+    <!-- Backdrop for Drawer -->
+    <div id="drawer-backdrop" class="hidden fixed inset-0 bg-black/30 backdrop-blur-[1px] z-40"></div>
+  </div>
+
+  <!-- Persistent Floating Full-Screen Control Bar (Always Available in Full Screen) -->
+  <div id="fs-floating-bar" class="hidden fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 items-center gap-0.5 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-2xl bg-gray-900/92 text-white backdrop-blur-md shadow-2xl border border-white/15 max-w-[96vw] overflow-x-auto">
+    <button id="fs-btn-open" title="Open Local PDF" class="p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="folder-open" class="w-4 h-4"></i>
+    </button>
+
+    <div class="w-px h-5 bg-white/20"></div>
+
+    <button id="fs-btn-prev" title="Previous Page" class="p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="chevron-left" class="w-4 h-4"></i>
+    </button>
+    <span id="fs-page-indicator" class="text-xs font-semibold px-1.5 tabular-nums whitespace-nowrap">1 / 1</span>
+    <button id="fs-btn-next" title="Next Page" class="p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="chevron-right" class="w-4 h-4"></i>
+    </button>
+
+    <div class="w-px h-5 bg-white/20"></div>
+
+    <button id="fs-btn-zoom-out" title="Zoom Out (-)" class="inline-flex p-1.5 sm:p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+    </button>
+    <span id="fs-zoom-label" class="text-[11px] font-semibold px-1 tabular-nums text-white/90 whitespace-nowrap">100%</span>
+    <button id="fs-btn-zoom-in" title="Zoom In (+)" class="inline-flex p-1.5 sm:p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+    </button>
+
+    <div class="w-px h-5 bg-white/20"></div>
+
+    <button id="fs-btn-modes" title="Switch Reading Mode (stays in Full Screen)" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium transition shrink-0">
+      <span id="fs-mode-dot" class="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0" style="background:#ffffff"></span>
+      <span id="fs-mode-name" class="max-w-[90px] sm:max-w-[120px] truncate">Original</span>
+    </button>
+
+    <button id="fs-btn-links" title="Toggle Link Highlights" class="p-2 rounded-xl hover:bg-white/15 transition shrink-0">
+      <i data-lucide="link-2" class="w-4 h-4"></i>
+    </button>
+
+    <button id="fs-btn-ai" title="AI Area Analyser (or Triple-Tap PDF)" class="p-2 rounded-xl bg-indigo-500/80 hover:bg-indigo-500 text-white transition shrink-0">
+      <i data-lucide="sparkles" class="w-4 h-4"></i>
+    </button>
+
+    <button id="fs-btn-exit" title="Exit Full Screen (Esc)" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-500/90 hover:bg-red-500 text-xs font-semibold transition shrink-0">
+      <i data-lucide="minimize-2" class="w-3.5 h-3.5"></i>
+      <span class="hidden sm:inline">Exit</span>
+    </button>
+  </div>
+
+  <!-- Floating Bottom-Right Quick Zoom Pill (for easy one-tap mobile & desktop zoom) -->
+  <div id="floating-zoom-pill" class="hidden fixed bottom-5 right-4 z-30 items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md shadow-xl border border-gray-200 text-gray-800">
+    <button id="pill-zoom-out" title="Zoom Out (-)" class="p-1.5 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition">
+      <i data-lucide="zoom-out" class="w-4 h-4"></i>
+    </button>
+    <button id="pill-zoom-fit" title="Fit to Screen Width" class="px-2 py-1 rounded-xl hover:bg-gray-100 text-xs font-semibold tabular-nums min-w-[46px]">100%</button>
+    <button id="pill-zoom-in" title="Zoom In (+)" class="p-1.5 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition">
+      <i data-lucide="zoom-in" class="w-4 h-4"></i>
+    </button>
+  </div>
+
+  <!-- Floating Link Hover Tooltip -->
+  <div id="link-tooltip" class="px-2.5 py-1.5 rounded-lg bg-gray-900/95 text-white text-xs font-medium shadow-lg border border-white/10"></div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-[100] pointer-events-none opacity-0 transition-all duration-200 -translate-y-2">
+    <div id="toast-inner" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs sm:text-sm font-medium shadow-xl border border-white/10 flex items-center gap-2"></div>
+  </div>
+
+  <!-- Full-Window Drag Overlay -->
+  <div id="drag-overlay" class="fixed inset-0 z-[80] bg-blue-600/90 backdrop-blur-sm flex items-center justify-center p-6">
+    <div class="border-2 border-dashed border-white/80 rounded-2xl p-10 text-center text-white max-w-md w-full">
+      <i data-lucide="file-up" class="w-12 h-12 mx-auto mb-3"></i>
+      <div class="text-xl font-bold">Drop your PDF to open</div>
+      <div class="text-sm text-blue-100 mt-1">All 30 reading modes &amp; hyperlinks ready instantly</div>
+    </div>
+  </div>
+
+  <!-- Triple-Tap Freehand Lasso Area Selection Overlay -->
+  <div id="ai-lasso-overlay" class="hidden">
+    <canvas id="ai-lasso-canvas" class="w-full h-full block"></canvas>
+    <div class="fixed top-4 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-gray-900/95 text-white shadow-2xl border border-white/15 max-w-[94vw]">
+      <i data-lucide="lasso" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+      <span class="text-xs sm:text-sm font-medium truncate">Draw a circle or box around any part to explain</span>
+      <button id="btn-cancel-lasso" type="button" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold shrink-0 transition">Cancel</button>
+    </div>
+  </div>
+
+  <!-- 1. AI Integration Setup Modal (Dedicated Top-Bar Portal — 4+ Permanent API Keys) -->
+  <div id="ai-integration-modal" class="hidden fixed inset-0 z-[85] items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
+    <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 bg-gradient-to-r from-indigo-600 to-blue-600 text-white flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <i data-lucide="cpu" class="w-5 h-5"></i>
+          <div>
+            <h2 class="text-sm sm:text-base font-bold leading-tight">AI Integration</h2>
+            <p class="text-[11px] text-indigo-100">Save API keys once — stays saved permanently</p>
+          </div>
+        </div>
+        <button id="btn-close-ai-modal" type="button" class="p-1.5 rounded-lg hover:bg-white/20 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 text-xs">
+        <!-- Language Preference -->
+        <div class="flex items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5">
+          <div>
+            <div class="font-semibold text-gray-900">AI Response &amp; Voice Language</div>
+            <div class="text-[11px] text-gray-500">Default language for explanations &amp; voice talk</div>
+          </div>
+          <select id="select-ai-lang" class="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-800">
+            <option value="bn">বাংলা (Bengali)</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+
+        <!-- All 4 Built-In AI Cards Visible Together -->
+        <div class="space-y-2.5">
+          <!-- Card 1: Gemini -->
+          <div class="p-3 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+                <span class="font-bold text-gray-900">1. Gemini (Google)</span>
+                <span id="status-slot-gemini" class="hidden px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">Saved</span>
+              </div>
+              <button id="clear-slot-gemini" type="button" class="hidden text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="name-slot-gemini" type="text" value="Gemini" placeholder="App Name" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-medium" />
+              <input id="key-slot-gemini" type="password" autocomplete="off" placeholder="Paste Gemini API Key (AIza...)" class="sm:col-span-2 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-mono" />
+            </div>
+          </div>
+
+          <!-- Card 2: ChatGPT -->
+          <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                <span class="font-bold text-gray-900">2. ChatGPT (OpenAI)</span>
+                <span id="status-slot-openai" class="hidden px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">Saved</span>
+              </div>
+              <button id="clear-slot-openai" type="button" class="hidden text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="name-slot-openai" type="text" value="ChatGPT" placeholder="App Name" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-medium" />
+              <input id="key-slot-openai" type="password" autocomplete="off" placeholder="Paste ChatGPT API Key (sk-...)" class="sm:col-span-2 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-mono" />
+            </div>
+          </div>
+
+          <!-- Card 3: Claude -->
+          <div class="p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-600"></span>
+                <span class="font-bold text-gray-900">3. Claude (Anthropic)</span>
+                <span id="status-slot-claude" class="hidden px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">Saved</span>
+              </div>
+              <button id="clear-slot-claude" type="button" class="hidden text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="name-slot-claude" type="text" value="Claude" placeholder="App Name" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-medium" />
+              <input id="key-slot-claude" type="password" autocomplete="off" placeholder="Paste Claude API Key (sk-ant-...)" class="sm:col-span-2 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-mono" />
+            </div>
+          </div>
+
+          <!-- Card 4: DeepSeek -->
+          <div class="p-3 rounded-xl border border-sky-200 bg-sky-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
+                <span class="font-bold text-gray-900">4. DeepSeek</span>
+                <span id="status-slot-deepseek" class="hidden px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">Saved</span>
+              </div>
+              <button id="clear-slot-deepseek" type="button" class="hidden text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="name-slot-deepseek" type="text" value="DeepSeek" placeholder="App Name" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-medium" />
+              <input id="key-slot-deepseek" type="password" autocomplete="off" placeholder="Paste DeepSeek API Key (sk-...)" class="sm:col-span-2 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-mono" />
+            </div>
+          </div>
+
+          <!-- Card 5: Custom / Any Other AI -->
+          <div class="p-3 rounded-xl border border-purple-200 bg-purple-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-purple-600"></span>
+                <span class="font-bold text-gray-900">5. Other / Custom AI (Optional)</span>
+                <span id="status-slot-custom" class="hidden px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-semibold">Saved</span>
+              </div>
+              <button id="clear-slot-custom" type="button" class="hidden text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="name-slot-custom" type="text" placeholder="Write AI Name (e.g. Groq)" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-medium" />
+              <input id="key-slot-custom" type="password" autocomplete="off" placeholder="Paste API Key" class="sm:col-span-2 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-mono" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="url-slot-custom" type="url" placeholder="Endpoint URL (optional)" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-[11px] font-mono" />
+              <input id="model-slot-custom" type="text" placeholder="Model name (optional)" class="px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-[11px] font-mono" />
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-save-all-ais" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition">
+          Save All API Keys Permanently
+        </button>
+
+        <div class="text-[11px] text-center text-gray-500">
+          Saved AIs (<span id="saved-ai-count" class="font-bold text-gray-800">0</span>) will automatically appear whenever you Triple-Tap &amp; circle any area on a PDF.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Post-Selection AI Chooser Popup (Shows ONLY Saved AI Names!) -->
+  <div id="ai-chooser-modal" class="hidden fixed inset-0 z-[80] items-center justify-center p-4 bg-black/45 backdrop-blur-xs">
+    <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-sm overflow-hidden">
+      <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i>
+          <span class="text-sm font-bold text-gray-900">Choose AI to Explain</span>
+        </div>
+        <button id="btn-close-chooser" type="button" class="p-1 rounded-lg text-gray-500 hover:bg-gray-100">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div class="flex items-center gap-2.5 p-2 rounded-xl bg-gray-50 border border-gray-200">
+          <img id="chooser-crop-thumb" alt="Selected PDF region" class="h-12 max-w-[100px] object-contain rounded-lg border border-gray-300 bg-white shrink-0" />
+          <div class="text-xs text-gray-600">Select which saved AI should analyse this area:</div>
+        </div>
+        <div id="chooser-ai-buttons" class="grid grid-cols-1 gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Half-Screen Split AI Workspace (50% Screen Height: Output + Text + Mic/Voice + File + Camera) -->
+  <section id="ai-mini-window" class="hidden fixed bottom-0 left-0 right-0 h-[52dvh] min-h-[300px] z-[75] bg-white rounded-t-2xl shadow-[0_-10px_40px_rgba(0,0,0,0.22)] border-t border-gray-200 flex-col overflow-hidden">
+    <!-- Hidden file input for attaching extra files/images to AI -->
+    <input id="ai-attach-file-input" type="file" accept="image/*,.txt,.md,.csv,.json,.pdf" class="hidden" />
+
+    <!-- Header -->
+    <div class="px-3.5 py-2 bg-gradient-to-r from-indigo-600 to-blue-600 text-white flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
+        <div class="min-w-0">
+          <div id="ai-active-title" class="text-xs sm:text-sm font-bold leading-tight truncate">AI Assistant</div>
+          <div id="ai-provider-subtitle" class="text-[10px] text-indigo-100 truncate">Half-Screen • Text, Voice, File &amp; Camera</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button id="btn-ai-switch" type="button" title="Switch AI" class="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-semibold transition">Switch AI</button>
+        <button id="btn-ai-reselect" type="button" title="Select Another PDF Area" class="p-1.5 rounded-lg hover:bg-white/20 transition">
+          <i data-lucide="crop" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-ai-speak-last" type="button" title="Read Last Answer Aloud" class="p-1.5 rounded-lg hover:bg-white/20 transition">
+          <i data-lucide="volume-2" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-ai-close" type="button" title="Close AI Panel" class="p-1.5 rounded-lg hover:bg-white/20 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Compact Selected Area + Attached File Strip -->
+    <div id="ai-crop-strip" class="hidden px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-2 shrink-0">
+      <img id="ai-crop-thumb" alt="Selected PDF region" class="h-10 max-w-[90px] object-contain rounded-lg border border-gray-300 bg-white shrink-0" />
+      <div class="min-w-0 flex-1">
+        <div id="ai-crop-meta" class="text-[11px] font-semibold text-gray-800 truncate">Selected PDF Area</div>
+        <div id="ai-extra-attachment-badge" class="hidden text-[10px] text-indigo-600 font-semibold truncate"></div>
+      </div>
+    </div>
+
+    <!-- Live Camera Preview Bar (when user taps Camera button) -->
+    <div id="ai-camera-bar" class="hidden p-2.5 bg-gray-900 text-white flex items-center justify-between gap-3 shrink-0">
+      <video id="ai-camera-video" autoplay playsinline muted class="h-24 w-36 object-cover rounded-xl border border-white/20 bg-black"></video>
+      <div class="flex-1 text-xs space-y-1.5">
+        <div class="font-semibold">Live Camera Vision</div>
+        <div class="flex items-center gap-2">
+          <button id="btn-camera-capture" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-semibold transition">Capture &amp; Send</button>
+          <button id="btn-camera-close" type="button" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold transition">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Output Screen (AI Explanation & Chat) -->
+    <div id="ai-chat-log" class="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 text-xs sm:text-sm bg-white"></div>
+
+    <!-- Full Multimodal Input Bar: Voice/Mic + Camera + File Attach + Text + Send -->
+    <div class="p-2 sm:p-2.5 border-t border-gray-200 bg-gray-50 space-y-1.5 shrink-0">
+      <div id="ai-voice-status-bar" class="hidden items-center justify-between px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-red-500 voice-listening"></span>
+          <span id="ai-voice-status-text">Voice Mode Active — Listening...</span>
+        </div>
+        <button id="btn-stop-voice" type="button" class="text-[11px] font-bold underline">Stop</button>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="btn-ai-voice-mode" type="button" title="Voice Mode (Talk & Listen)" class="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-300 hover:bg-indigo-50 hover:border-indigo-400 text-gray-700 transition shrink-0">
+          <i data-lucide="mic" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-ai-camera" type="button" title="Camera / Video Vision" class="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-300 hover:bg-indigo-50 hover:border-indigo-400 text-gray-700 transition shrink-0">
+          <i data-lucide="camera" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-ai-attach" type="button" title="Attach File or Image" class="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-300 hover:bg-indigo-50 hover:border-indigo-400 text-gray-700 transition shrink-0">
+          <i data-lucide="paperclip" class="w-4 h-4"></i>
+        </button>
+        <input id="input-ai-followup" type="text" placeholder="Ask anything about the selected area..." class="flex-1 min-w-0 px-3 py-2 text-xs sm:text-sm bg-white border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <button id="btn-ai-send" type="button" title="Send" class="p-2 sm:p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition shrink-0">
+          <i data-lucide="send" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </section>
+
+    <script>
+    (function () {
+      'use strict';
+
+      // Configure PDF.js Worker
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+
+      // ============================================================
+      // 30 CURATED VIEWING MODES
+      // ============================================================
+      const READING_MODES = [
+        // --- Comfort & Light (6) ---
+        {
+          id: 'original',
+          name: 'Original Light',
+          category: 'Light',
+          desc: 'True original colors',
+          swatchBg: '#ffffff',
+          swatchText: '#111827',
+          viewerBg: '#e5e7eb',
+          filter: 'none',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'comfort-light',
+          name: 'Comfort Light',
+          category: 'Light',
+          desc: 'Anti-glare soft white',
+          swatchBg: '#f6f4ee',
+          swatchText: '#1f2937',
+          viewerBg: '#dcdad2',
+          filter: 'brightness(0.94) contrast(0.96) sepia(0.08)',
+          tint: 'rgba(255, 250, 235, 0.14)',
+          blend: 'multiply'
+        },
+        {
+          id: 'soft-paper',
+          name: 'Soft Paper',
+          category: 'Light',
+          desc: 'Matte book texture',
+          swatchBg: '#f4f1ea',
+          swatchText: '#292524',
+          viewerBg: '#d6d3cb',
+          filter: 'brightness(0.95) contrast(0.92) saturate(0.88)',
+          tint: 'rgba(245, 240, 230, 0.2)',
+          blend: 'multiply'
+        },
+        {
+          id: 'cool-daylight',
+          name: 'Cool Daylight',
+          category: 'Light',
+          desc: 'Crisp sky-tinted white',
+          swatchBg: '#eef6ff',
+          swatchText: '#0f172a',
+          viewerBg: '#d7e2ee',
+          filter: 'brightness(0.97) contrast(1.03) saturate(0.95)',
+          tint: 'rgba(219, 234, 254, 0.22)',
+          blend: 'multiply'
+        },
+        {
+          id: 'mint-breeze',
+          name: 'Mint Breeze',
+          category: 'Light',
+          desc: 'Eye-soothing pale green',
+          swatchBg: '#e6f5ec',
+          swatchText: '#143322',
+          viewerBg: '#cce3d6',
+          filter: 'brightness(0.96) contrast(0.96)',
+          tint: 'rgba(187, 247, 208, 0.28)',
+          blend: 'multiply'
+        },
+        {
+          id: 'lavender-mist',
+          name: 'Lavender Mist',
+          category: 'Light',
+          desc: 'Calm pale lilac wash',
+          swatchBg: '#f2ecff',
+          swatchText: '#271747',
+          viewerBg: '#dcd4ec',
+          filter: 'brightness(0.96) contrast(0.96)',
+          tint: 'rgba(221, 214, 254, 0.28)',
+          blend: 'multiply'
+        },
+
+        // --- Warm & Yellow Eye-Care (7) ---
+        {
+          id: 'yellow-comfort',
+          name: 'Yellow Mode',
+          category: 'Warm',
+          desc: 'Warm golden eye-care',
+          swatchBg: '#fef3c7',
+          swatchText: '#422006',
+          viewerBg: '#e7d9a7',
+          filter: 'sepia(0.35) brightness(0.97) contrast(0.98)',
+          tint: 'rgba(253, 224, 71, 0.26)',
+          blend: 'multiply'
+        },
+        {
+          id: 'amber-shield',
+          name: 'Amber Shield',
+          category: 'Warm',
+          desc: 'Strong blue-light block',
+          swatchBg: '#fde68a',
+          swatchText: '#451a03',
+          viewerBg: '#d4be74',
+          filter: 'sepia(0.62) saturate(1.45) brightness(0.93) contrast(0.98)',
+          tint: 'rgba(245, 158, 11, 0.22)',
+          blend: 'multiply'
+        },
+        {
+          id: 'classic-sepia',
+          name: 'Classic Sepia',
+          category: 'Warm',
+          desc: 'Vintage library paper',
+          swatchBg: '#f3e5c8',
+          swatchText: '#3b2814',
+          viewerBg: '#cfc0a2',
+          filter: 'sepia(0.55) contrast(0.96) brightness(0.95)',
+          tint: 'rgba(214, 185, 138, 0.2)',
+          blend: 'multiply'
+        },
+        {
+          id: 'warm-parchment',
+          name: 'Warm Parchment',
+          category: 'Warm',
+          desc: 'Creamy manuscript tone',
+          swatchBg: '#f7ecd5',
+          swatchText: '#3d2c1e',
+          viewerBg: '#d9ceb7',
+          filter: 'sepia(0.32) brightness(0.96) contrast(0.97)',
+          tint: 'rgba(242, 222, 180, 0.22)',
+          blend: 'multiply'
+        },
+        {
+          id: 'solarized-light',
+          name: 'Solarized Light',
+          category: 'Warm',
+          desc: 'Iconic balanced cream',
+          swatchBg: '#fdf6e3',
+          swatchText: '#073642',
+          viewerBg: '#eee8d5',
+          filter: 'sepia(0.26) hue-rotate(-6deg) saturate(1.1) brightness(0.96)',
+          tint: 'rgba(253, 246, 227, 0.35)',
+          blend: 'multiply'
+        },
+        {
+          id: 'sunset-peach',
+          name: 'Sunset Peach',
+          category: 'Warm',
+          desc: 'Evening warm blush',
+          swatchBg: '#ffedd5',
+          swatchText: '#431407',
+          viewerBg: '#e4cfb7',
+          filter: 'sepia(0.28) brightness(0.96) contrast(0.97)',
+          tint: 'rgba(253, 186, 116, 0.26)',
+          blend: 'multiply'
+        },
+        {
+          id: 'honey-cream',
+          name: 'Honey Cream',
+          category: 'Warm',
+          desc: 'Subtle buttery warmth',
+          swatchBg: '#fef9c3',
+          swatchText: '#3f3f1d',
+          viewerBg: '#e5dfa9',
+          filter: 'sepia(0.22) brightness(0.97) contrast(0.97)',
+          tint: 'rgba(254, 240, 138, 0.28)',
+          blend: 'multiply'
+        },
+
+        // --- Dark & Night (9) ---
+        {
+          id: 'dark-mode',
+          name: 'Dark Mode',
+          category: 'Dark',
+          desc: 'Classic inverted dark',
+          swatchBg: '#18181b',
+          swatchText: '#f4f4f5',
+          viewerBg: '#0f0f12',
+          filter: 'invert(0.91) hue-rotate(180deg)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'amoled-black',
+          name: 'AMOLED Black',
+          category: 'Dark',
+          desc: 'True pitch-black OLED',
+          swatchBg: '#000000',
+          swatchText: '#ffffff',
+          viewerBg: '#000000',
+          filter: 'invert(1) hue-rotate(180deg) contrast(1.06)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'midnight-blue',
+          name: 'Midnight Blue',
+          category: 'Dark',
+          desc: 'Deep navy night study',
+          swatchBg: '#0f172a',
+          swatchText: '#e2e8f0',
+          viewerBg: '#090e1a',
+          filter: 'invert(0.92) hue-rotate(196deg) saturate(1.18) brightness(0.94)',
+          tint: 'rgba(15, 23, 42, 0.16)',
+          blend: 'screen'
+        },
+        {
+          id: 'charcoal-slate',
+          name: 'Charcoal Slate',
+          category: 'Dark',
+          desc: 'Low-glare matte slate',
+          swatchBg: '#27272a',
+          swatchText: '#e4e4e7',
+          viewerBg: '#1c1c1f',
+          filter: 'invert(0.85) hue-rotate(180deg) contrast(0.95)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'solarized-dark',
+          name: 'Solarized Dark',
+          category: 'Dark',
+          desc: 'Teal-slate dark palette',
+          swatchBg: '#002b36',
+          swatchText: '#93a1a1',
+          viewerBg: '#001e26',
+          filter: 'invert(0.88) sepia(0.24) hue-rotate(155deg) saturate(1.25) brightness(0.92)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'dracula-violet',
+          name: 'Dracula Violet',
+          category: 'Dark',
+          desc: 'Deep purple dark theme',
+          swatchBg: '#282a36',
+          swatchText: '#f8f8f2',
+          viewerBg: '#1b1d26',
+          filter: 'invert(0.89) hue-rotate(218deg) saturate(1.22) brightness(0.95)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'dimmed-night',
+          name: 'Dimmed Night',
+          category: 'Dark',
+          desc: 'Ultra-gentle bedtime',
+          swatchBg: '#1f2428',
+          swatchText: '#cbd5e1',
+          viewerBg: '#121518',
+          filter: 'invert(0.84) hue-rotate(180deg) brightness(0.82) contrast(0.95)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'night-vision-red',
+          name: 'Night Vision Red',
+          category: 'Dark',
+          desc: 'Zero blue-light red mode',
+          swatchBg: '#1a0505',
+          swatchText: '#f87171',
+          viewerBg: '#0c0202',
+          filter: 'invert(1) sepia(1) hue-rotate(-52deg) saturate(3.4) brightness(0.68)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'matrix-terminal',
+          name: 'Matrix Terminal',
+          category: 'Dark',
+          desc: 'Phosphor green-on-black',
+          swatchBg: '#051a0a',
+          swatchText: '#4ade80',
+          viewerBg: '#020d05',
+          filter: 'invert(1) sepia(1) hue-rotate(72deg) saturate(2.5) brightness(0.82)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+
+        // --- Black & White / Monochrome (5) ---
+        {
+          id: 'black-and-white',
+          name: 'Black & White',
+          category: 'B&W',
+          desc: 'Crisp pure monochrome',
+          swatchBg: '#f5f5f5',
+          swatchText: '#000000',
+          viewerBg: '#d4d4d4',
+          filter: 'grayscale(1) contrast(1.16)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'e-ink-kindle',
+          name: 'E-Ink Reader',
+          category: 'B&W',
+          desc: 'Kindle-like matte paper',
+          swatchBg: '#eae8e1',
+          swatchText: '#1c1917',
+          viewerBg: '#cfcdc6',
+          filter: 'grayscale(1) contrast(1.06) brightness(0.92) sepia(0.08)',
+          tint: 'rgba(232, 230, 222, 0.25)',
+          blend: 'multiply'
+        },
+        {
+          id: 'high-contrast-light',
+          name: 'High Contrast B&W',
+          category: 'B&W',
+          desc: 'Maximum legibility light',
+          swatchBg: '#ffffff',
+          swatchText: '#000000',
+          viewerBg: '#d1d5db',
+          filter: 'grayscale(1) contrast(1.75) brightness(1.04)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'high-contrast-dark',
+          name: 'High Contrast Dark',
+          category: 'B&W',
+          desc: 'Sharp white-on-black',
+          swatchBg: '#000000',
+          swatchText: '#ffffff',
+          viewerBg: '#000000',
+          filter: 'invert(1) grayscale(1) contrast(1.68)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'newspaper-print',
+          name: 'Newspaper Print',
+          category: 'B&W',
+          desc: 'Classic newsprint grain',
+          swatchBg: '#e4e1d8',
+          swatchText: '#262626',
+          viewerBg: '#c8c5bc',
+          filter: 'grayscale(1) sepia(0.18) contrast(1.12) brightness(0.91)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+
+        // --- Special & Creative (3) ---
+        {
+          id: 'blueprint',
+          name: 'Blueprint CAD',
+          category: 'Special',
+          desc: 'Engineering cyan-blue',
+          swatchBg: '#0c3b6e',
+          swatchText: '#e0f2fe',
+          viewerBg: '#072445',
+          filter: 'invert(1) sepia(1) hue-rotate(175deg) saturate(2.5) brightness(0.84) contrast(1.1)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'oceanic-teal',
+          name: 'Oceanic Teal',
+          category: 'Special',
+          desc: 'Deep calm sea dark',
+          swatchBg: '#0b2f33',
+          swatchText: '#99f6e4',
+          viewerBg: '#061d20',
+          filter: 'invert(0.92) sepia(0.35) hue-rotate(138deg) saturate(1.45) brightness(0.88)',
+          tint: 'transparent',
+          blend: 'multiply'
+        },
+        {
+          id: 'rose-quartz',
+          name: 'Rose Quartz',
+          category: 'Special',
+          desc: 'Soft blush pastel',
+          swatchBg: '#fce7f3',
+          swatchText: '#500724',
+          viewerBg: '#e6cfdc',
+          filter: 'brightness(0.96) contrast(0.96)',
+          tint: 'rgba(251, 207, 232, 0.3)',
+          blend: 'multiply'
+        }
+      ];
+
+      // ============================================================
+      // APPLICATION STATE
+      // ============================================================
+      const state = {
+        pdfDoc: null,
+        fileName: '',
+        numPages: 0,
+        currentPage: 1,
+        scale: 1.2,
+        rotation: 0,
+        activeModeId: 'original',
+        brightness: 100,
+        contrast: 100,
+        isFullscreen: false,
+        highlightLinks: false,
+        autoDetectTextLinks: true,
+        sidebarOpen: false,
+        activeCategory: 'All',
+        modeSearch: '',
+        allLinks: [],
+        navHistory: [],
+        renderId: 0,
+        // AI Integration + Half-Screen Multimodal Analyser state
+        aiProfiles: [], // [{ id, engine, name, apiKey, customUrl, customModel }]
+        activeAiProfileId: null,
+        aiLang: 'bn',
+        aiCropDataUrl: '',
+        aiCropText: '',
+        aiCropPageNum: 1,
+        aiExtraAttachment: null, // { type: 'image'|'text', name, data }
+        aiConversation: [],
+        aiVoiceModeActive: false,
+        aiBusy: false
+      };
+
+      // ============================================================
+      // PERMANENT STORAGE LAYER (Android SharedPreferences + localStorage + IndexedDB)
+      // Guarantees API keys, settings, and last opened PDF survive app restarts
+      // ============================================================
+      const DB_NAME = 'ChromaPDF_Permanent_DB';
+      const DB_VERSION = 1;
+
+      function openChromaDB() {
+        return new Promise((resolve, reject) => {
+          if (!window.indexedDB) return resolve(null);
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        });
+      }
+
+      async function idbSet(key, value) {
+        try {
+          const db = await openChromaDB();
+          if (!db) return;
+          await new Promise((resolve) => {
+            const tx = db.transaction('kv', 'readwrite');
+            tx.objectStore('kv').put(value, key);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          });
+        } catch (e) { /* ignore */ }
+      }
+
+      async function idbGet(key) {
+        try {
+          const db = await openChromaDB();
+          if (!db) return null;
+          return await new Promise((resolve) => {
+            const tx = db.transaction('kv', 'readonly');
+            const req = tx.objectStore('kv').get(key);
+            req.onsuccess = () => resolve(req.result ?? null);
+            req.onerror = () => resolve(null);
+          });
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function persistSetting(key, val) {
+        const strVal = String(val ?? '');
+        try { localStorage.setItem(key, strVal); } catch (e) {}
+        try {
+          if (window.AndroidPrefs && typeof window.AndroidPrefs.set === 'function') {
+            window.AndroidPrefs.set(key, strVal);
+          }
+        } catch (e) {}
+        idbSet('pref_' + key, strVal);
+      }
+
+      function readSettingSync(key, fallback = '') {
+        try {
+          if (window.AndroidPrefs && typeof window.AndroidPrefs.get === 'function') {
+            const nativeVal = window.AndroidPrefs.get(key);
+            if (nativeVal !== null && nativeVal !== undefined && nativeVal !== '') {
+              try { localStorage.setItem(key, nativeVal); } catch (e) {}
+              return nativeVal;
+            }
+          }
+        } catch (e) {}
+        try {
+          const lsVal = localStorage.getItem(key);
+          if (lsVal !== null && lsVal !== '') return lsVal;
+        } catch (e) {}
+        return fallback;
+      }
+
+      async function restoreAllPreferencesFromBackup() {
+        const keys = [
+          'chromapdf_mode',
+          'chromapdf_ai_profiles_json',
+          'chromapdf_ai_lang',
+          'chromapdf_key_gemini',
+          'chromapdf_key_openai',
+          'chromapdf_brightness',
+          'chromapdf_contrast'
+        ];
+        for (const k of keys) {
+          const current = readSettingSync(k, '');
+          if (!current) {
+            const fromIdb = await idbGet('pref_' + k);
+            if (fromIdb) {
+              try { localStorage.setItem(k, fromIdb); } catch (e) {}
+              try {
+                if (window.AndroidPrefs && typeof window.AndroidPrefs.set === 'function') {
+                  window.AndroidPrefs.set(k, fromIdb);
+                }
+              } catch (e) {}
+            }
+          }
+        }
+        const savedMode = readSettingSync('chromapdf_mode', 'original');
+        if (READING_MODES.some(m => m.id === savedMode)) state.activeModeId = savedMode;
+        loadAiProfilesFromStorage();
+        state.aiLang = readSettingSync('chromapdf_ai_lang', 'bn');
+        const b = parseInt(readSettingSync('chromapdf_brightness', '100'), 10);
+        const c = parseInt(readSettingSync('chromapdf_contrast', '100'), 10);
+        if (!isNaN(b) && b >= 60 && b <= 135) state.brightness = b;
+        if (!isNaN(c) && c >= 70 && c <= 150) state.contrast = c;
+      }
+
+      function loadAiProfilesFromStorage() {
+        let profiles = [];
+        try {
+          const raw = readSettingSync('chromapdf_ai_profiles_json', '');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) profiles = parsed;
+          }
+        } catch (e) {}
+        // Migrate legacy single keys if present and not yet in profiles
+        const legG = readSettingSync('chromapdf_key_gemini', '');
+        const legO = readSettingSync('chromapdf_key_openai', '');
+        if (legG && !profiles.some(p => p.engine === 'gemini')) {
+          profiles.push({ id: 'prof_gemini', engine: 'gemini', name: 'Gemini', apiKey: legG, customUrl: '', customModel: '' });
+        }
+        if (legO && !profiles.some(p => p.engine === 'openai')) {
+          profiles.push({ id: 'prof_openai', engine: 'openai', name: 'ChatGPT', apiKey: legO, customUrl: '', customModel: '' });
+        }
+        state.aiProfiles = profiles;
+      }
+
+      function saveAiProfilesPermanently() {
+        persistSetting('chromapdf_ai_profiles_json', JSON.stringify(state.aiProfiles));
+      }
+
+      // Immediate synchronous restore on startup
+      (function initSyncPrefs() {
+        const savedMode = readSettingSync('chromapdf_mode', 'original');
+        if (READING_MODES.some(m => m.id === savedMode)) state.activeModeId = savedMode;
+        loadAiProfilesFromStorage();
+        state.aiLang = readSettingSync('chromapdf_ai_lang', 'bn');
+        const b = parseInt(readSettingSync('chromapdf_brightness', '100'), 10);
+        const c = parseInt(readSettingSync('chromapdf_contrast', '100'), 10);
+        if (!isNaN(b) && b >= 60 && b <= 135) state.brightness = b;
+        if (!isNaN(c) && c >= 70 && c <= 150) state.contrast = c;
+      })();
+
+      let saveViewStateTimer = null;
+      function persistCurrentReadingPosition() {
+        if (!state.pdfDoc) return;
+        clearTimeout(saveViewStateTimer);
+        saveViewStateTimer = setTimeout(() => {
+          idbSet('last_pdf_meta', {
+            fileName: state.fileName,
+            currentPage: state.currentPage,
+            scale: state.scale,
+            rotation: state.rotation,
+            savedAt: Date.now()
+          });
+        }, 300);
+      }
+
+      async function persistLastPdfBinary(arrayBuffer, fileName) {
+        try {
+          // Copy buffer so PDF.js worker transfer doesn't detach our stored copy
+          const copy = arrayBuffer.slice(0);
+          await idbSet('last_pdf_bytes', copy);
+          await idbSet('last_pdf_meta', {
+            fileName: fileName || 'document.pdf',
+            currentPage: 1,
+            scale: state.scale,
+            rotation: state.rotation,
+            savedAt: Date.now()
+          });
+        } catch (e) { /* ignore quota errors on huge PDFs */ }
+      }
+
+      // ============================================================
+      // DOM REFERENCES
+      // ============================================================
+      const el = {
+        fileInput: document.getElementById('pdf-file-input'),
+        headerFilename: document.getElementById('header-filename'),
+        docControls: document.getElementById('doc-controls'),
+        btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
+        btnOpenPdf: document.getElementById('btn-open-pdf'),
+        btnWelcomeBrowse: document.getElementById('btn-welcome-browse'),
+        btnLoadSample: document.getElementById('btn-load-sample'),
+        btnWelcomeAllModes: document.getElementById('btn-welcome-all-modes'),
+        dropZoneCard: document.getElementById('drop-zone-card'),
+        welcomeScreen: document.getElementById('welcome-screen'),
+        welcomeQuickModes: document.getElementById('welcome-quick-modes'),
+        loadingOverlay: document.getElementById('loading-overlay'),
+        loadingText: document.getElementById('loading-text'),
+        viewerStage: document.getElementById('viewer-stage'),
+        pagesContainer: document.getElementById('pages-container'),
+        btnPrevPage: document.getElementById('btn-prev-page'),
+        btnNextPage: document.getElementById('btn-next-page'),
+        inputPageNum: document.getElementById('input-page-num'),
+        labelPageCount: document.getElementById('label-page-count'),
+        btnZoomOut: document.getElementById('btn-zoom-out'),
+        btnZoomFit: document.getElementById('btn-zoom-fit'),
+        btnZoomIn: document.getElementById('btn-zoom-in'),
+        btnRotate: document.getElementById('btn-rotate'),
+        btnHighlightLinks: document.getElementById('btn-highlight-links'),
+        badgeLinkCount: document.getElementById('badge-link-count'),
+        btnOpenModes: document.getElementById('btn-open-modes'),
+        activeModeDot: document.getElementById('active-mode-dot'),
+        activeModeLabel: document.getElementById('active-mode-label'),
+        btnFullscreen: document.getElementById('btn-fullscreen'),
+        // Sidebar
+        leftSidebar: document.getElementById('left-sidebar'),
+        btnCloseSidebar: document.getElementById('btn-close-sidebar'),
+        tabOutline: document.getElementById('tab-outline'),
+        tabLinks: document.getElementById('tab-links'),
+        sidebarLinkCount: document.getElementById('sidebar-link-count'),
+        panelOutline: document.getElementById('panel-outline'),
+        panelLinks: document.getElementById('panel-links'),
+        chkAutoLinks: document.getElementById('chk-auto-links'),
+        // Mode Drawer
+        modeDrawer: document.getElementById('mode-drawer'),
+        drawerBackdrop: document.getElementById('drawer-backdrop'),
+        btnCloseModes: document.getElementById('btn-close-modes'),
+        inputModeSearch: document.getElementById('input-mode-search'),
+        modeCategoryPills: document.getElementById('mode-category-pills'),
+        modeGrid: document.getElementById('mode-grid'),
+        rangeBrightness: document.getElementById('range-brightness'),
+        rangeContrast: document.getElementById('range-contrast'),
+        valBrightness: document.getElementById('val-brightness'),
+        valContrast: document.getElementById('val-contrast'),
+        btnResetTune: document.getElementById('btn-reset-tune'),
+        // Fullscreen Bar
+        fsBar: document.getElementById('fs-floating-bar'),
+        fsBtnOpen: document.getElementById('fs-btn-open'),
+        fsBtnPrev: document.getElementById('fs-btn-prev'),
+        fsBtnNext: document.getElementById('fs-btn-next'),
+        fsPageIndicator: document.getElementById('fs-page-indicator'),
+        fsBtnZoomOut: document.getElementById('fs-btn-zoom-out'),
+        fsZoomLabel: document.getElementById('fs-zoom-label'),
+        fsBtnZoomIn: document.getElementById('fs-btn-zoom-in'),
+        floatingZoomPill: document.getElementById('floating-zoom-pill'),
+        pillZoomOut: document.getElementById('pill-zoom-out'),
+        pillZoomFit: document.getElementById('pill-zoom-fit'),
+        pillZoomIn: document.getElementById('pill-zoom-in'),
+        fsBtnModes: document.getElementById('fs-btn-modes'),
+        fsModeDot: document.getElementById('fs-mode-dot'),
+        fsModeName: document.getElementById('fs-mode-name'),
+        fsBtnLinks: document.getElementById('fs-btn-links'),
+        fsBtnExit: document.getElementById('fs-btn-exit'),
+        // Extras
+        linkTooltip: document.getElementById('link-tooltip'),
+        toast: document.getElementById('toast'),
+        toastInner: document.getElementById('toast-inner'),
+        dragOverlay: document.getElementById('drag-overlay'),
+        // AI Integration, Chooser & Half-Screen Multimodal Workspace
+        btnHeaderAiKeys: document.getElementById('btn-header-ai-keys'),
+        btnAiAnalyse: document.getElementById('btn-ai-analyse'),
+        fsBtnAi: document.getElementById('fs-btn-ai'),
+        aiLassoOverlay: document.getElementById('ai-lasso-overlay'),
+        aiLassoCanvas: document.getElementById('ai-lasso-canvas'),
+        btnCancelLasso: document.getElementById('btn-cancel-lasso'),
+        // AI Integration Modal (All 5 visible slots)
+        aiIntegrationModal: document.getElementById('ai-integration-modal'),
+        btnCloseAiModal: document.getElementById('btn-close-ai-modal'),
+        selectAiLang: document.getElementById('select-ai-lang'),
+        btnSaveAllAis: document.getElementById('btn-save-all-ais'),
+        savedAiCount: document.getElementById('saved-ai-count'),
+        urlSlotCustom: document.getElementById('url-slot-custom'),
+        modelSlotCustom: document.getElementById('model-slot-custom'),
+        // Post-Selection Chooser Modal
+        aiChooserModal: document.getElementById('ai-chooser-modal'),
+        btnCloseChooser: document.getElementById('btn-close-chooser'),
+        chooserCropThumb: document.getElementById('chooser-crop-thumb'),
+        chooserAiButtons: document.getElementById('chooser-ai-buttons'),
+        // Half-Screen AI Workspace
+        aiMiniWindow: document.getElementById('ai-mini-window'),
+        aiAttachFileInput: document.getElementById('ai-attach-file-input'),
+        aiActiveTitle: document.getElementById('ai-active-title'),
+        aiProviderSubtitle: document.getElementById('ai-provider-subtitle'),
+        btnAiSwitch: document.getElementById('btn-ai-switch'),
+        btnAiReselect: document.getElementById('btn-ai-reselect'),
+        btnAiSpeakLast: document.getElementById('btn-ai-speak-last'),
+        btnAiClose: document.getElementById('btn-ai-close'),
+        aiCropStrip: document.getElementById('ai-crop-strip'),
+        aiCropThumb: document.getElementById('ai-crop-thumb'),
+        aiCropMeta: document.getElementById('ai-crop-meta'),
+        aiExtraAttachmentBadge: document.getElementById('ai-extra-attachment-badge'),
+        aiCameraBar: document.getElementById('ai-camera-bar'),
+        aiCameraVideo: document.getElementById('ai-camera-video'),
+        btnCameraCapture: document.getElementById('btn-camera-capture'),
+        btnCameraClose: document.getElementById('btn-camera-close'),
+        aiChatLog: document.getElementById('ai-chat-log'),
+        aiVoiceStatusBar: document.getElementById('ai-voice-status-bar'),
+        aiVoiceStatusText: document.getElementById('ai-voice-status-text'),
+        btnStopVoice: document.getElementById('btn-stop-voice'),
+        btnAiVoiceMode: document.getElementById('btn-ai-voice-mode'),
+        btnAiCamera: document.getElementById('btn-ai-camera'),
+        btnAiAttach: document.getElementById('btn-ai-attach'),
+        inputAiFollowup: document.getElementById('input-ai-followup'),
+        btnAiSend: document.getElementById('btn-ai-send')
+      };
+
+      // ============================================================
+      // UTILITIES
+      // ============================================================
+      let toastTimer = null;
+      function showToast(msg, duration = 2400) {
+        el.toastInner.textContent = msg;
+        el.toast.classList.remove('opacity-0', '-translate-y-2');
+        el.toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.add('opacity-0', '-translate-y-2');
+          el.toast.classList.remove('opacity-100', 'translate-y-0');
+        }, duration);
+      }
+
+      function normalizeUrl(raw) {
+        if (!raw) return '';
+        const trimmed = raw.trim();
+        if (/^(https?:|mailto:|tel:|sms:|ftp:)/i.test(trimmed)) return trimmed;
+        if (/^www\./i.test(trimmed)) return 'https://' + trimmed;
+        if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(trimmed)) {
+          return 'mailto:' + trimmed;
+        }
+        return trimmed;
+      }
+
+      function showLinkTooltip(text, x, y) {
+        el.linkTooltip.textContent = text;
+        const pad = 12;
+        const left = Math.min(x + pad, window.innerWidth - 260);
+        const top = Math.max(8, y - 34);
+        el.linkTooltip.style.left = Math.max(8, left) + 'px';
+        el.linkTooltip.style.top = top + 'px';
+        el.linkTooltip.classList.add('visible');
+      }
+
+      function hideLinkTooltip() {
+        el.linkTooltip.classList.remove('visible');
+      }
+
+      // ============================================================
+      // READING MODES ENGINE (30 MODES)
+      // ============================================================
+      function applyMode(modeId, options = { fromUserClick: false }) {
+        const mode = READING_MODES.find(m => m.id === modeId) || READING_MODES[0];
+        state.activeModeId = mode.id;
+
+        persistSetting('chromapdf_mode', mode.id);
+
+        const root = document.documentElement;
+        const baseFilter = mode.filter === 'none' ? '' : mode.filter;
+        const tuneParts = [];
+        if (state.brightness !== 100) tuneParts.push(`brightness(${(state.brightness / 100).toFixed(2)})`);
+        if (state.contrast !== 100) tuneParts.push(`contrast(${(state.contrast / 100).toFixed(2)})`);
+        const combinedFilter = [baseFilter, ...tuneParts].filter(Boolean).join(' ') || 'none';
+
+        root.style.setProperty('--viewer-bg', mode.viewerBg);
+        root.style.setProperty('--page-filter', combinedFilter);
+        root.style.setProperty('--page-tint', mode.tint);
+        root.style.setProperty('--page-tint-blend', mode.blend || 'multiply');
+
+        // Update top bar & fullscreen bar indicators
+        el.activeModeDot.style.background = mode.swatchBg;
+        el.activeModeLabel.textContent = mode.name;
+        el.fsModeDot.style.background = mode.swatchBg;
+        el.fsModeName.textContent = mode.name;
+
+        renderModeGrid();
+        renderWelcomeQuickModes();
+
+        if (options.fromUserClick) {
+          showToast(`Mode: ${mode.name}`);
+        }
+      }
+
+      function renderCategoryPills() {
+        const categories = ['All', 'Light', 'Warm', 'Dark', 'B&W', 'Special'];
+        el.modeCategoryPills.innerHTML = '';
+        categories.forEach(cat => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const active = state.activeCategory === cat;
+          btn.className = `px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition ${
+            active
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
+          }`;
+          btn.textContent = cat;
+          btn.addEventListener('click', () => {
+            state.activeCategory = cat;
+            renderCategoryPills();
+            renderModeGrid();
+          });
+          el.modeCategoryPills.appendChild(btn);
+        });
+      }
+
+      function renderModeGrid() {
+        const q = state.modeSearch.trim().toLowerCase();
+        const filtered = READING_MODES.filter(m => {
+          const matchCat = state.activeCategory === 'All' || m.category === state.activeCategory;
+          const matchQ = !q || m.name.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q) || m.category.toLowerCase().includes(q);
+          return matchCat && matchQ;
+        });
+
+        el.modeGrid.innerHTML = '';
+        if (filtered.length === 0) {
+          el.modeGrid.innerHTML = `<div class="col-span-2 text-center py-8 text-xs text-gray-500">No modes match "${q}"</div>`;
+          return;
+        }
+
+        filtered.forEach(mode => {
+          const isActive = mode.id === state.activeModeId;
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = `mode-card text-left p-2.5 rounded-xl border border-gray-200 bg-white flex flex-col gap-1.5 ${isActive ? 'active' : ''}`;
+          card.innerHTML = `
+            <div class="w-full h-10 rounded-lg border border-black/10 flex flex-col justify-center px-2.5 gap-1" style="background:${mode.swatchBg}">
+              <span class="block h-1.5 w-3/4 rounded-full opacity-85" style="background:${mode.swatchText}"></span>
+              <span class="block h-1 w-1/2 rounded-full opacity-50" style="background:${mode.swatchText}"></span>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-gray-900 truncate">${mode.name}</div>
+              <div class="text-[10px] text-gray-500 truncate">${mode.desc}</div>
+            </div>
+          `;
+          card.addEventListener('click', () => {
+            applyMode(mode.id, { fromUserClick: true });
+          });
+          el.modeGrid.appendChild(card);
+        });
+      }
+
+      function renderWelcomeQuickModes() {
+        const featuredIds = ['dark-mode', 'yellow-comfort', 'comfort-light', 'black-and-white', 'e-ink-kindle'];
+        el.welcomeQuickModes.innerHTML = '';
+        featuredIds.forEach(id => {
+          const mode = READING_MODES.find(m => m.id === id);
+          if (!mode) return;
+          const isActive = state.activeModeId === mode.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `p-2 rounded-xl border text-left transition flex items-center gap-2 ${
+            isActive ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500/30' : 'border-gray-200 bg-white hover:bg-gray-50'
+          }`;
+          btn.innerHTML = `
+            <span class="w-5 h-5 rounded-md border border-black/15 shrink-0 flex items-center justify-center text-[9px] font-bold" style="background:${mode.swatchBg};color:${mode.swatchText}">Aa</span>
+            <span class="text-xs font-medium text-gray-800 truncate">${mode.name}</span>
+          `;
+          btn.addEventListener('click', () => {
+            applyMode(mode.id, { fromUserClick: true });
+          });
+          el.welcomeQuickModes.appendChild(btn);
+        });
+      }
+
+      function openModeDrawer() {
+        el.modeDrawer.classList.remove('hidden');
+        el.modeDrawer.classList.add('flex');
+        el.drawerBackdrop.classList.remove('hidden');
+      }
+
+      function closeModeDrawer() {
+        el.modeDrawer.classList.add('hidden');
+        el.modeDrawer.classList.remove('flex');
+        el.drawerBackdrop.classList.add('hidden');
+      }
+
+      // ============================================================
+      // FULLSCREEN MODE (Persistent Native + Immersive CSS Fallback)
+      // ============================================================
+      function enterFullscreen() {
+        state.isFullscreen = true;
+        document.body.classList.add('immersive-fullscreen');
+        // Try native Fullscreen API too (silently falls back to CSS immersive fullscreen if blocked)
+        try {
+          const docEl = document.documentElement;
+          if (!document.fullscreenElement && docEl.requestFullscreen) {
+            const p = docEl.requestFullscreen();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch (e) { /* CSS immersive fullscreen is already active */ }
+      }
+
+      function exitFullscreen() {
+        state.isFullscreen = false;
+        document.body.classList.remove('immersive-fullscreen');
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            const p = document.exitFullscreen();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      function toggleFullscreen() {
+        if (state.isFullscreen) {
+          exitFullscreen();
+        } else {
+          enterFullscreen();
+        }
+      }
+
+      // Keep state synced if user exits native fullscreen with browser Escape key
+      document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement && state.isFullscreen) {
+          state.isFullscreen = false;
+          document.body.classList.remove('immersive-fullscreen');
+        }
+      });
+
+      // ============================================================
+      // PDF LOADING & RENDERING ENGINE
+      // ============================================================
+      async function loadPdfFromArrayBuffer(arrayBuffer, fileName, restoreMeta = null) {
+        // Validate %PDF- header (handles uppercase .PDF or empty MIME types from mobile pickers)
+        const headerBytes = new Uint8Array(arrayBuffer.slice(0, 1024));
+        const headerStr = new TextDecoder('ascii', { fatal: false }).decode(headerBytes);
+        if (!headerStr.includes('%PDF-')) {
+          showToast('This file does not appear to be a valid PDF.', 3200);
+          return;
+        }
+
+        // Save binary copy BEFORE passing to PDF.js worker (so it never gets detached)
+        const bufferForStorage = !restoreMeta ? arrayBuffer.slice(0) : null;
+
+        showLoading(restoreMeta ? `Restoring "${fileName}"...` : 'Opening PDF...');
+        try {
+          const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+          const pdfDoc = await loadingTask.promise;
+
+          state.pdfDoc = pdfDoc;
+          state.fileName = fileName;
+          state.numPages = pdfDoc.numPages;
+          state.currentPage = restoreMeta?.currentPage
+            ? Math.max(1, Math.min(pdfDoc.numPages, restoreMeta.currentPage))
+            : 1;
+          state.rotation = restoreMeta?.rotation || 0;
+          state.navHistory = [];
+          state.allLinks = [];
+
+          if (restoreMeta?.scale) {
+            state.scale = Math.max(0.4, Math.min(4.0, restoreMeta.scale));
+          } else {
+            // Calculate responsive initial scale to fit screen width nicely
+            const firstPage = await pdfDoc.getPage(1);
+            const unscaled = firstPage.getViewport({ scale: 1 });
+            const availWidth = Math.min(el.viewerStage.clientWidth - 32, 920);
+            state.scale = Math.max(0.65, Math.min(1.65, availWidth / unscaled.width));
+          }
+
+          if (bufferForStorage) {
+            persistLastPdfBinary(bufferForStorage, fileName);
+          }
+
+          // Reveal viewer UI
+          el.welcomeScreen.classList.add('hidden');
+          el.pagesContainer.classList.remove('hidden');
+          el.docControls.classList.remove('hidden');
+          el.docControls.classList.add('flex');
+          el.floatingZoomPill.classList.remove('hidden');
+          el.floatingZoomPill.classList.add('flex');
+          el.btnToggleSidebar.classList.remove('hidden');
+
+          el.headerFilename.textContent = fileName;
+          el.labelPageCount.textContent = String(state.numPages);
+          el.inputPageNum.max = String(state.numPages);
+          el.inputPageNum.value = '1';
+          updatePageIndicators();
+          updateZoomLabel();
+
+          await loadOutline();
+          await renderAllPages();
+          hideLoading();
+          if (restoreMeta && state.currentPage > 1) {
+            scrollToPage(state.currentPage, false);
+            showToast(`Resumed "${fileName}" at Page ${state.currentPage}`);
+          } else {
+            showToast(`Loaded "${fileName}" (${state.numPages} ${state.numPages === 1 ? 'page' : 'pages'})`);
+          }
+        } catch (err) {
+          hideLoading();
+          console.error(err);
+          showToast('Could not open PDF. It may be encrypted or corrupted.', 3600);
+        }
+      }
+
+      function showLoading(text) {
+        el.loadingText.textContent = text;
+        el.loadingOverlay.classList.remove('hidden');
+        el.loadingOverlay.classList.add('flex');
+      }
+
+      function hideLoading() {
+        el.loadingOverlay.classList.add('hidden');
+        el.loadingOverlay.classList.remove('flex');
+      }
+
+      function updatePageIndicators() {
+        el.inputPageNum.value = String(state.currentPage);
+        el.fsPageIndicator.textContent = `${state.currentPage} / ${state.numPages}`;
+        el.btnPrevPage.disabled = state.currentPage <= 1;
+        el.btnNextPage.disabled = state.currentPage >= state.numPages;
+      }
+
+      function updateZoomLabel() {
+        const pct = Math.round(state.scale * 100) + '%';
+        el.btnZoomFit.textContent = pct;
+        if (el.fsZoomLabel) el.fsZoomLabel.textContent = pct;
+        if (el.pillZoomFit) el.pillZoomFit.textContent = pct;
+      }
+
+      // ============================================================
+      // RENDER PAGES + FULL HYPERLINK ENGINE (External + Internal + Plain-Text)
+      // ============================================================
+      async function renderAllPages() {
+        if (!state.pdfDoc) return;
+        const myRenderId = ++state.renderId;
+        el.pagesContainer.innerHTML = '';
+        state.allLinks = [];
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        for (let pageNum = 1; pageNum <= state.numPages; pageNum++) {
+          if (myRenderId !== state.renderId) return;
+
+          const page = await state.pdfDoc.getPage(pageNum);
+          const viewport = page.getViewport({ scale: state.scale, rotation: state.rotation });
+
+          const wrapper = document.createElement('div');
+          wrapper.className = 'pdf-page-wrapper';
+          wrapper.dataset.pageNumber = String(pageNum);
+          wrapper.style.width = `${viewport.width}px`;
+          wrapper.style.height = `${viewport.height}px`;
+
+          const canvas = document.createElement('canvas');
+          canvas.className = 'pdf-page-canvas';
+          canvas.width = Math.floor(viewport.width * dpr);
+          canvas.height = Math.floor(viewport.height * dpr);
+          canvas.style.width = `${viewport.width}px`;
+          canvas.style.height = `${viewport.height}px`;
+
+          const tintOverlay = document.createElement('div');
+          tintOverlay.className = 'pdf-page-tint';
+
+          const linkLayer = document.createElement('div');
+          linkLayer.className = 'pdf-link-layer';
+
+          wrapper.appendChild(canvas);
+          wrapper.appendChild(tintOverlay);
+          wrapper.appendChild(linkLayer);
+          el.pagesContainer.appendChild(wrapper);
+
+          const ctx = canvas.getContext('2d', { alpha: false });
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          if (myRenderId !== state.renderId) return;
+
+          // Build interactive hyperlink overlay for this page
+          await buildPageLinks(page, viewport, linkLayer, pageNum);
+        }
+
+        updateLinksDirectory();
+      }
+
+      async function buildPageLinks(page, viewport, linkLayer, pageNum) {
+        const coveredBoxes = [];
+
+        // 1. Official PDF Link Annotations (External URIs, mailto, tel, Internal Dest, Named Actions)
+        try {
+          const annotations = await page.getAnnotations({ intent: 'display' });
+          for (const annot of annotations) {
+            if (annot.subtype !== 'Link') continue;
+            if (!annot.rect || annot.rect.length < 4) continue;
+
+            const rect = viewport.convertToViewportRectangle(annot.rect);
+            const left = Math.min(rect[0], rect[2]);
+            const top = Math.min(rect[1], rect[3]);
+            const width = Math.abs(rect[2] - rect[0]);
+            const height = Math.abs(rect[3] - rect[1]);
+            if (width < 2 || height < 2) continue;
+
+            coveredBoxes.push({ left, top, right: left + width, bottom: top + height });
+
+            const rawUrl = annot.url || annot.unsafeUrl || '';
+            const a = document.createElement('a');
+            a.className = 'pdf-link-item';
+            a.style.left = `${left}px`;
+            a.style.top = `${top}px`;
+            a.style.width = `${width}px`;
+            a.style.height = `${height}px`;
+
+            if (rawUrl) {
+              const safeHref = normalizeUrl(rawUrl);
+              a.href = safeHref;
+              const isExternalWeb = /^https?:/i.test(safeHref);
+              if (isExternalWeb) {
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+              }
+              a.title = safeHref;
+
+              a.addEventListener('mouseenter', e => showLinkTooltip(`Open: ${safeHref}`, e.clientX, e.clientY));
+              a.addEventListener('mousemove', e => showLinkTooltip(`Open: ${safeHref}`, e.clientX, e.clientY));
+              a.addEventListener('mouseleave', hideLinkTooltip);
+
+              state.allLinks.push({
+                pageNum,
+                type: isExternalWeb ? 'External URL' : 'Direct Link',
+                label: safeHref,
+                href: safeHref,
+                isExternal: true
+              });
+            } else if (annot.dest || annot.action) {
+              a.href = 'javascript:void(0)';
+              a.classList.add('is-internal');
+              const labelText = annot.action
+                ? `Action: ${annot.action}`
+                : (typeof annot.dest === 'string' ? `Jump to: ${annot.dest}` : 'Internal PDF Link');
+
+              a.addEventListener('click', async e => {
+                e.preventDefault();
+                hideLinkTooltip();
+                await handleInternalNavigation(annot.dest, annot.action);
+              });
+              a.addEventListener('mouseenter', e => showLinkTooltip(labelText, e.clientX, e.clientY));
+              a.addEventListener('mousemove', e => showLinkTooltip(labelText, e.clientX, e.clientY));
+              a.addEventListener('mouseleave', hideLinkTooltip);
+
+              state.allLinks.push({
+                pageNum,
+                type: 'Internal Jump',
+                label: labelText,
+                dest: annot.dest,
+                action: annot.action,
+                isExternal: false
+              });
+            } else {
+              continue;
+            }
+
+            linkLayer.appendChild(a);
+          }
+        } catch (err) {
+          console.warn('Annotation error on page', pageNum, err);
+        }
+
+        // 2. Plain-Text URL & Email Auto-Detection (catches links written in text without PDF Link annotations)
+        if (state.autoDetectTextLinks) {
+          try {
+            const textContent = await page.getTextContent();
+            const urlRegex = /((?:https?:\/\/|www\.)[^\s<>()]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi;
+
+            for (const item of textContent.items) {
+              if (!item.str || !item.transform) continue;
+              urlRegex.lastIndex = 0;
+              let match;
+              while ((match = urlRegex.exec(item.str)) !== null) {
+                const rawToken = match[0].replace(/[.,;:!?)]+$/, '');
+                if (rawToken.length < 5) continue;
+
+                // Convert text item transform into viewport coordinates
+                const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+                const fontHeight = Math.hypot(tx[2], tx[3]) || (item.height * state.scale) || 12;
+                const totalWidth = (item.width || 0) * state.scale;
+                if (totalWidth <= 0) continue;
+
+                const charRatioStart = match.index / Math.max(1, item.str.length);
+                const charRatioLen = rawToken.length / Math.max(1, item.str.length);
+
+                const left = tx[4] + totalWidth * charRatioStart;
+                const width = Math.max(24, totalWidth * charRatioLen);
+                const top = tx[5] - fontHeight * 0.92;
+                const height = fontHeight * 1.15;
+
+                // Skip if already covered by an official PDF link annotation
+                const cx = left + width / 2;
+                const cy = top + height / 2;
+                const overlaps = coveredBoxes.some(
+                  b => cx >= b.left - 3 && cx <= b.right + 3 && cy >= b.top - 3 && cy <= b.bottom + 3
+                );
+                if (overlaps) continue;
+
+                const safeHref = normalizeUrl(rawToken);
+                const a = document.createElement('a');
+                a.className = 'pdf-link-item is-detected';
+                a.style.left = `${left}px`;
+                a.style.top = `${top}px`;
+                a.style.width = `${width}px`;
+                a.style.height = `${height}px`;
+                a.href = safeHref;
+                if (/^https?:/i.test(safeHref)) {
+                  a.target = '_blank';
+                  a.rel = 'noopener noreferrer';
+                }
+
+                a.addEventListener('mouseenter', e => showLinkTooltip(`Auto-detected: ${safeHref}`, e.clientX, e.clientY));
+                a.addEventListener('mousemove', e => showLinkTooltip(`Auto-detected: ${safeHref}`, e.clientX, e.clientY));
+                a.addEventListener('mouseleave', hideLinkTooltip);
+
+                linkLayer.appendChild(a);
+                state.allLinks.push({
+                  pageNum,
+                  type: 'Text Link',
+                  label: safeHref,
+                  href: safeHref,
+                  isExternal: true
+                });
+              }
+            }
+          } catch (err) {
+            console.warn('Text link scan error on page', pageNum, err);
+          }
+        }
+      }
+
+      async function handleInternalNavigation(dest, action) {
+        if (!state.pdfDoc) return;
+
+        if (action) {
+          switch (action) {
+            case 'NextPage': return scrollToPage(Math.min(state.numPages, state.currentPage + 1), true);
+            case 'PrevPage': return scrollToPage(Math.max(1, state.currentPage - 1), true);
+            case 'FirstPage': return scrollToPage(1, true);
+            case 'LastPage': return scrollToPage(state.numPages, true);
+            case 'GoBack':
+              if (state.navHistory.length > 0) {
+                const prev = state.navHistory.pop();
+                return scrollToPage(prev, false);
+              }
+              return;
+          }
+        }
+
+        if (!dest) return;
+        try {
+          let explicitDest = dest;
+          if (typeof dest === 'string') {
+            explicitDest = await state.pdfDoc.getDestination(dest);
+          }
+          if (Array.isArray(explicitDest) && explicitDest.length > 0) {
+            const ref = explicitDest[0];
+            let pageIndex = -1;
+            if (typeof ref === 'number') {
+              pageIndex = ref;
+            } else if (ref && typeof ref === 'object') {
+              pageIndex = await state.pdfDoc.getPageIndex(ref);
+            }
+            if (pageIndex >= 0 && pageIndex < state.numPages) {
+              state.navHistory.push(state.currentPage);
+              scrollToPage(pageIndex + 1, true);
+              showToast(`Jumped to Page ${pageIndex + 1}`);
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to resolve internal destination:', dest, err);
+        }
+      }
+
+      function scrollToPage(pageNum, flash = false) {
+        const clamped = Math.max(1, Math.min(state.numPages, pageNum));
+        const target = el.pagesContainer.querySelector(`.pdf-page-wrapper[data-page-number="${clamped}"]`);
+        if (!target) return;
+        state.currentPage = clamped;
+        updatePageIndicators();
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (flash) {
+          target.classList.remove('page-jump-flash');
+          void target.offsetWidth;
+          target.classList.add('page-jump-flash');
+        }
+      }
+
+      // Track current page on scroll
+      let scrollTick = false;
+      el.viewerStage.addEventListener('scroll', () => {
+        if (!state.pdfDoc || scrollTick) return;
+        scrollTick = true;
+        requestAnimationFrame(() => {
+          const wrappers = el.pagesContainer.querySelectorAll('.pdf-page-wrapper');
+          const stageTop = el.viewerStage.getBoundingClientRect().top;
+          let closestPage = state.currentPage;
+          let minDist = Infinity;
+          wrappers.forEach(w => {
+            const dist = Math.abs(w.getBoundingClientRect().top - stageTop - 24);
+            if (dist < minDist) {
+              minDist = dist;
+              closestPage = Number(w.dataset.pageNumber);
+            }
+          });
+          if (closestPage !== state.currentPage) {
+            state.currentPage = closestPage;
+            updatePageIndicators();
+            persistCurrentReadingPosition();
+          }
+          scrollTick = false;
+        });
+      });
+
+      // ============================================================
+      // OUTLINE & LINKS SIDEBAR
+      // ============================================================
+      async function loadOutline() {
+        el.panelOutline.innerHTML = '';
+        if (!state.pdfDoc) return;
+        try {
+          const outline = await state.pdfDoc.getOutline();
+          if (!outline || outline.length === 0) {
+            el.panelOutline.innerHTML = `<div class="text-xs text-gray-500 p-3 text-center">No bookmarks / table of contents in this PDF.</div>`;
+            return;
+          }
+          const renderItems = (items, depth = 0) => {
+            items.forEach(item => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-gray-700 hover:bg-blue-50 hover:text-blue-700 transition truncate block';
+              btn.style.paddingLeft = `${10 + depth * 14}px`;
+              btn.textContent = item.title || 'Untitled section';
+              btn.addEventListener('click', async () => {
+                if (item.url) {
+                  window.open(normalizeUrl(item.url), '_blank', 'noopener,noreferrer');
+                } else if (item.dest) {
+                  await handleInternalNavigation(item.dest, null);
+                }
+              });
+              el.panelOutline.appendChild(btn);
+              if (item.items && item.items.length > 0) {
+                renderItems(item.items, depth + 1);
+              }
+            });
+          };
+          renderItems(outline, 0);
+        } catch (err) {
+          el.panelOutline.innerHTML = `<div class="text-xs text-gray-500 p-3 text-center">Could not load outline.</div>`;
+        }
+      }
+
+      function updateLinksDirectory() {
+        const count = state.allLinks.length;
+        el.badgeLinkCount.textContent = String(count);
+        el.sidebarLinkCount.textContent = String(count);
+        el.panelLinks.innerHTML = '';
+
+        if (count === 0) {
+          el.panelLinks.innerHTML = `<div class="text-xs text-gray-500 p-3 text-center">No hyperlinks found in this PDF.</div>`;
+          return;
+        }
+
+        state.allLinks.forEach(link => {
+          const card = document.createElement(link.isExternal ? 'a' : 'button');
+          card.className = 'w-full text-left p-2.5 rounded-xl border border-gray-200 hover:border-blue-400 hover:bg-blue-50/50 transition block';
+          if (link.isExternal) {
+            card.href = link.href;
+            if (/^https?:/i.test(link.href)) {
+              card.target = '_blank';
+              card.rel = 'noopener noreferrer';
+            }
+          } else {
+            card.type = 'button';
+            card.addEventListener('click', () => handleInternalNavigation(link.dest, link.action));
+          }
+
+          const badgeColor = link.isExternal
+            ? 'bg-blue-100 text-blue-700'
+            : 'bg-emerald-100 text-emerald-700';
+
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeColor}">${link.type}</span>
+              <span class="text-[10px] text-gray-400 font-medium">Page ${link.pageNum}</span>
+            </div>
+            <div class="text-xs text-gray-800 font-medium break-all line-clamp-2">${link.label}</div>
+          `;
+          el.panelLinks.appendChild(card);
+        });
+      }
+
+      // ============================================================
+      // BUILT-IN SAMPLE INTERACTIVE PDF GENERATOR (Valid PDF 1.4)
+      // Includes External URLs, mailto:, Internal Page Jumps & Plain-Text URL
+      // ============================================================
+      function createSamplePdfBuffer() {
+        const objects = [];
+        const addObj = (body) => {
+          objects.push(body);
+          return objects.length;
+        };
+
+        // 1: Catalog, 2: Pages, 3: Font Helvetica, 4: Font Helvetica-Bold
+        addObj('<< /Type /Catalog /Pages 2 0 R >>');
+        addObj('<< /Type /Pages /Kids [5 0 R 10 0 R] /Count 2 >>');
+        addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+        addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+
+        // Page 1 (obj 5) with 4 real Link Annotations (objs 7, 8, 9, 13)
+        addObj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R /Annots [7 0 R 8 0 R 9 0 R] >>');
+
+        const p1Stream = [
+          'BT',
+          '/F2 22 Tf 56 720 Td (ChromaPDF Interactive Sample Document) Tj',
+          '/F1 12 Tf 0 -28 Td (Use the 30 Reading Modes button to test Dark Mode, Yellow Mode, B&W, E-Ink, and more.) Tj',
+          '0 -20 Td (Selecting a mode keeps Full Screen Mode active for distraction-free reading.) Tj',
+          '/F2 14 Tf 0 -42 Td (1. Clickable External Hyperlinks:) Tj',
+          '0 0 0.85 rg /F1 12 Tf 0 -24 Td (Open Wikipedia - https://www.wikipedia.org) Tj',
+          '0 -24 Td (Open MDN Web Docs - https://developer.mozilla.org) Tj',
+          '0 0 0 rg /F2 14 Tf 0 -42 Td (2. Internal PDF Navigation Link:) Tj',
+          '0 0.5 0.2 rg /F1 12 Tf 0 -24 Td (Click here to jump directly to Page 2 ->) Tj',
+          '0 0 0 rg /F2 14 Tf 0 -42 Td (3. Plain-Text Auto-Detected Link:) Tj',
+          '/F1 12 Tf 0 -24 Td (Even unlinked plain URLs work: https://github.com) Tj',
+          '0 -22 Td (Email links also open natively: contact@example.com) Tj',
+          'ET'
+        ].join('\n');
+        addObj(`<< /Length ${p1Stream.length} >>\nstream\n${p1Stream}\nendstream`);
+
+        // Annot 7: Wikipedia
+        addObj('<< /Type /Annot /Subtype /Link /Rect [54 602 360 622] /Border [0 0 0] /A << /S /URI /URI (https://www.wikipedia.org) >> >>');
+        // Annot 8: MDN
+        addObj('<< /Type /Annot /Subtype /Link /Rect [54 578 390 598] /Border [0 0 0] /A << /S /URI /URI (https://developer.mozilla.org) >> >>');
+        // Annot 9: Internal Jump to Page 2 (obj 10)
+        addObj('<< /Type /Annot /Subtype /Link /Rect [54 512 310 532] /Border [0 0 0] /Dest [10 0 R /XYZ 0 792 0] >>');
+
+        // Page 2 (obj 10)
+        addObj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R /Annots [12 0 R] >>');
+
+        const p2Stream = [
+          'BT',
+          '/F2 22 Tf 56 720 Td (Page 2 — Internal Hyperlink Verified!) Tj',
+          '/F1 12 Tf 0 -30 Td (You jumped here seamlessly via an internal PDF destination link.) Tj',
+          '0 -22 Td (Try switching between AMOLED Black, Yellow Mode, Blueprint CAD, and Sepia.) Tj',
+          '0 0.5 0.2 rg /F2 13 Tf 0 -44 Td (<- Click here to return to Page 1) Tj',
+          'ET'
+        ].join('\n');
+        addObj(`<< /Length ${p2Stream.length} >>\nstream\n${p2Stream}\nendstream`);
+
+        // Annot 12: Internal Jump back to Page 1 (obj 5)
+        addObj('<< /Type /Annot /Subtype /Link /Rect [54 618 290 640] /Border [0 0 0] /Dest [5 0 R /XYZ 0 792 0] >>');
+
+        let pdf = '%PDF-1.4\n';
+        const offsets = [0];
+        objects.forEach((body, idx) => {
+          offsets.push(pdf.length);
+          pdf += `${idx + 1} 0 obj\n${body}\nendobj\n`;
+        });
+
+        const xrefStart = pdf.length;
+        pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+        for (let i = 1; i < offsets.length; i++) {
+          pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+        }
+        pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+        return new TextEncoder().encode(pdf).buffer;
+      }
+
+      // ============================================================
+      // FILE HANDLING (Browse + Drag & Drop)
+      // ============================================================
+      function handleFileSelection(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          loadPdfFromArrayBuffer(reader.result, file.name || 'document.pdf');
+        };
+        reader.onerror = () => showToast('Failed to read selected file.');
+        reader.readAsArrayBuffer(file);
+      }
+
+      el.fileInput.addEventListener('change', e => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleFileSelection(file);
+        el.fileInput.value = '';
+      });
+
+      const triggerBrowse = () => el.fileInput.click();
+      el.btnOpenPdf.addEventListener('click', triggerBrowse);
+      el.btnWelcomeBrowse.addEventListener('click', e => { e.stopPropagation(); triggerBrowse(); });
+      el.fsBtnOpen.addEventListener('click', triggerBrowse);
+      el.dropZoneCard.addEventListener('click', triggerBrowse);
+
+      el.btnLoadSample.addEventListener('click', e => {
+        e.stopPropagation();
+        const buf = createSamplePdfBuffer();
+        loadPdfFromArrayBuffer(buf, 'ChromaPDF-Interactive-Sample.pdf');
+      });
+
+      // Drag and drop on window
+      let dragCounter = 0;
+      window.addEventListener('dragenter', e => {
+        e.preventDefault();
+        dragCounter++;
+        el.dragOverlay.classList.add('active');
+      });
+      window.addEventListener('dragleave', e => {
+        e.preventDefault();
+        dragCounter--;
+        if (dragCounter <= 0) {
+          dragCounter = 0;
+          el.dragOverlay.classList.remove('active');
+        }
+      });
+      window.addEventListener('dragover', e => e.preventDefault());
+      window.addEventListener('drop', e => {
+        e.preventDefault();
+        dragCounter = 0;
+        el.dragOverlay.classList.remove('active');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleFileSelection(file);
+      });
+
+      // ============================================================
+      // CONTROLS & EVENT LISTENERS
+      // ============================================================
+      el.btnPrevPage.addEventListener('click', () => scrollToPage(state.currentPage - 1));
+      el.btnNextPage.addEventListener('click', () => scrollToPage(state.currentPage + 1));
+      el.fsBtnPrev.addEventListener('click', () => scrollToPage(state.currentPage - 1));
+      el.fsBtnNext.addEventListener('click', () => scrollToPage(state.currentPage + 1));
+
+      el.inputPageNum.addEventListener('change', () => {
+        const val = parseInt(el.inputPageNum.value, 10);
+        if (!isNaN(val)) scrollToPage(val, true);
+      });
+
+      let zoomRenderTimer = null;
+      function applyZoomScale(newScale) {
+        if (!state.pdfDoc) return;
+        const clamped = Math.max(0.4, Math.min(4.0, +newScale.toFixed(2)));
+        if (clamped === state.scale) return;
+
+        // Preserve relative scroll position across zoom
+        const scrollRatioY = el.viewerStage.scrollHeight > 0
+          ? el.viewerStage.scrollTop / el.viewerStage.scrollHeight
+          : 0;
+
+        state.scale = clamped;
+        updateZoomLabel();
+        persistCurrentReadingPosition();
+
+        clearTimeout(zoomRenderTimer);
+        zoomRenderTimer = setTimeout(async () => {
+          await renderAllPages();
+          if (el.viewerStage.scrollHeight > 0) {
+            el.viewerStage.scrollTop = scrollRatioY * el.viewerStage.scrollHeight;
+          }
+        }, 90);
+      }
+
+      function changeZoom(delta) {
+        if (!state.pdfDoc) return;
+        applyZoomScale(state.scale + delta);
+      }
+
+      async function fitToWidth() {
+        if (!state.pdfDoc) return;
+        const page = await state.pdfDoc.getPage(state.currentPage);
+        const vp = page.getViewport({ scale: 1, rotation: state.rotation });
+        const avail = Math.max(240, el.viewerStage.clientWidth - 32);
+        applyZoomScale(Math.min(2.5, avail / vp.width));
+        showToast('Fit to screen width');
+      }
+
+      el.btnZoomIn.addEventListener('click', () => changeZoom(0.2));
+      el.btnZoomOut.addEventListener('click', () => changeZoom(-0.2));
+      el.btnZoomFit.addEventListener('click', fitToWidth);
+      el.fsBtnZoomIn.addEventListener('click', () => changeZoom(0.2));
+      el.fsBtnZoomOut.addEventListener('click', () => changeZoom(-0.2));
+      el.pillZoomIn.addEventListener('click', () => changeZoom(0.2));
+      el.pillZoomOut.addEventListener('click', () => changeZoom(-0.2));
+      el.pillZoomFit.addEventListener('click', fitToWidth);
+
+      // Desktop Ctrl/Cmd + Mouse Wheel (and trackpad pinch) Zoom
+      el.viewerStage.addEventListener('wheel', e => {
+        if (!state.pdfDoc) return;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.15 : -0.15;
+          changeZoom(delta);
+        }
+      }, { passive: false });
+
+      // Mobile Two-Finger Pinch-to-Zoom on PDF stage
+      let pinchStartDist = 0;
+      let pinchStartScale = 1;
+      el.viewerStage.addEventListener('touchstart', e => {
+        if (!state.pdfDoc || e.touches.length !== 2) return;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartScale = state.scale;
+      }, { passive: true });
+
+      el.viewerStage.addEventListener('touchmove', e => {
+        if (!state.pdfDoc || e.touches.length !== 2 || pinchStartDist <= 0) return;
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const ratio = dist / pinchStartDist;
+        const nextScale = Math.max(0.4, Math.min(4.0, pinchStartScale * ratio));
+        el.pagesContainer.style.transformOrigin = 'top center';
+        el.pagesContainer.style.transform = `scale(${(nextScale / state.scale).toFixed(3)})`;
+        const pct = Math.round(nextScale * 100) + '%';
+        el.btnZoomFit.textContent = pct;
+        if (el.fsZoomLabel) el.fsZoomLabel.textContent = pct;
+        if (el.pillZoomFit) el.pillZoomFit.textContent = pct;
+        el.viewerStage.dataset.pendingPinchScale = String(nextScale);
+      }, { passive: false });
+
+      el.viewerStage.addEventListener('touchend', () => {
+        const pending = parseFloat(el.viewerStage.dataset.pendingPinchScale || '');
+        if (!isNaN(pending) && pinchStartDist > 0) {
+          el.pagesContainer.style.transform = '';
+          delete el.viewerStage.dataset.pendingPinchScale;
+          pinchStartDist = 0;
+          applyZoomScale(pending);
+        } else {
+          pinchStartDist = 0;
+        }
+      });
+
+      el.btnRotate.addEventListener('click', () => {
+        if (!state.pdfDoc) return;
+        state.rotation = (state.rotation + 90) % 360;
+        persistCurrentReadingPosition();
+        renderAllPages();
+      });
+
+      function toggleHighlightLinks() {
+        state.highlightLinks = !state.highlightLinks;
+        document.body.classList.toggle('highlight-links', state.highlightLinks);
+        el.btnHighlightLinks.classList.toggle('bg-blue-100', state.highlightLinks);
+        el.btnHighlightLinks.classList.toggle('text-blue-700', state.highlightLinks);
+        el.fsBtnLinks.classList.toggle('bg-blue-500', state.highlightLinks);
+        showToast(state.highlightLinks ? 'Hyperlink highlights ON' : 'Hyperlink highlights OFF');
+      }
+
+      el.btnHighlightLinks.addEventListener('click', toggleHighlightLinks);
+      el.fsBtnLinks.addEventListener('click', toggleHighlightLinks);
+
+      // Sidebar toggles
+      function toggleSidebar(force) {
+        state.sidebarOpen = typeof force === 'boolean' ? force : !state.sidebarOpen;
+        el.leftSidebar.classList.toggle('hidden', !state.sidebarOpen);
+        el.leftSidebar.classList.toggle('flex', state.sidebarOpen);
+      }
+
+      el.btnToggleSidebar.addEventListener('click', () => toggleSidebar());
+      el.btnCloseSidebar.addEventListener('click', () => toggleSidebar(false));
+
+      el.tabOutline.addEventListener('click', () => {
+        el.tabOutline.classList.add('bg-white', 'text-gray-900', 'shadow-sm');
+        el.tabOutline.classList.remove('text-gray-600');
+        el.tabLinks.classList.remove('bg-white', 'text-gray-900', 'shadow-sm');
+        el.tabLinks.classList.add('text-gray-600');
+        el.panelOutline.classList.remove('hidden');
+        el.panelLinks.classList.add('hidden');
+      });
+
+      el.tabLinks.addEventListener('click', () => {
+        el.tabLinks.classList.add('bg-white', 'text-gray-900', 'shadow-sm');
+        el.tabLinks.classList.remove('text-gray-600');
+        el.tabOutline.classList.remove('bg-white', 'text-gray-900', 'shadow-sm');
+        el.tabOutline.classList.add('text-gray-600');
+        el.panelLinks.classList.remove('hidden');
+        el.panelOutline.classList.add('hidden');
+      });
+
+      el.chkAutoLinks.addEventListener('change', () => {
+        state.autoDetectTextLinks = el.chkAutoLinks.checked;
+        if (state.pdfDoc) renderAllPages();
+      });
+
+      // Mode drawer listeners
+      el.btnOpenModes.addEventListener('click', openModeDrawer);
+      el.btnWelcomeAllModes.addEventListener('click', openModeDrawer);
+      el.fsBtnModes.addEventListener('click', openModeDrawer);
+      el.btnCloseModes.addEventListener('click', closeModeDrawer);
+      el.drawerBackdrop.addEventListener('click', closeModeDrawer);
+
+      // Full screen is strictly manual (button or F key)
+
+      el.inputModeSearch.addEventListener('input', e => {
+        state.modeSearch = e.target.value;
+        renderModeGrid();
+      });
+
+      el.rangeBrightness.addEventListener('input', e => {
+        state.brightness = Number(e.target.value);
+        el.valBrightness.textContent = state.brightness + '%';
+        persistSetting('chromapdf_brightness', state.brightness);
+        applyMode(state.activeModeId);
+      });
+
+      el.rangeContrast.addEventListener('input', e => {
+        state.contrast = Number(e.target.value);
+        el.valContrast.textContent = state.contrast + '%';
+        persistSetting('chromapdf_contrast', state.contrast);
+        applyMode(state.activeModeId);
+      });
+
+      el.btnResetTune.addEventListener('click', () => {
+        state.brightness = 100;
+        state.contrast = 100;
+        el.rangeBrightness.value = '100';
+        el.rangeContrast.value = '100';
+        el.valBrightness.textContent = '100%';
+        el.valContrast.textContent = '100%';
+        persistSetting('chromapdf_brightness', 100);
+        persistSetting('chromapdf_contrast', 100);
+        applyMode(state.activeModeId);
+      });
+
+      // Fullscreen buttons
+      el.btnFullscreen.addEventListener('click', toggleFullscreen);
+      el.fsBtnExit.addEventListener('click', exitFullscreen);
+
+      // Keyboard shortcuts
+      document.addEventListener('keydown', e => {
+        if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === 'Escape') {
+          if (!el.modeDrawer.classList.contains('hidden')) {
+            closeModeDrawer();
+          } else if (state.isFullscreen) {
+            exitFullscreen();
+          }
+        } else if (e.key === 'f' || e.key === 'F') {
+          toggleFullscreen();
+        } else if (e.key === 'ArrowRight' && state.pdfDoc) {
+          scrollToPage(state.currentPage + 1);
+        } else if (e.key === 'ArrowLeft' && state.pdfDoc) {
+          scrollToPage(state.currentPage - 1);
+        } else if ((e.key === '+' || e.key === '=') && state.pdfDoc) {
+          changeZoom(0.2);
+        } else if (e.key === '-' && state.pdfDoc) {
+          changeZoom(-0.2);
+        }
+      });
+
+      // ============================================================
+      // PDF PAGE CONTENT ANALYSER (TRIPLE-TAP LASSO + GEMINI/CHATGPT + VOICE)
+      // ============================================================
+      let tapTimes = [];
+      let lastTapPos = { x: 0, y: 0 };
+
+      el.pagesContainer.addEventListener('pointerup', e => {
+        if (!state.pdfDoc) return;
+        if (e.target && e.target.closest('a.pdf-link-item')) return;
+        if (e.button && e.button !== 0) return;
+
+        const now = Date.now();
+        const dist = Math.hypot(e.clientX - lastTapPos.x, e.clientY - lastTapPos.y);
+        if (dist > 70) tapTimes = [];
+        lastTapPos = { x: e.clientX, y: e.clientY };
+
+        tapTimes.push(now);
+        tapTimes = tapTimes.filter(t => now - t < 700);
+        if (tapTimes.length >= 3) {
+          tapTimes = [];
+          startLassoSelection();
+        }
+      });
+
+      // Freehand Lasso Drawing
+      let lassoDrawing = false;
+      let lassoPoints = [];
+
+      function startLassoSelection() {
+        if (!state.pdfDoc) {
+          showToast('Open a PDF first to analyse content.');
+          return;
+        }
+        el.aiLassoOverlay.classList.remove('hidden');
+        const c = el.aiLassoCanvas;
+        c.width = window.innerWidth;
+        c.height = window.innerHeight;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(0, 0, c.width, c.height);
+        lassoPoints = [];
+        lassoDrawing = false;
+        showToast('Draw around any area to explain!', 2200);
+      }
+
+      function cancelLassoSelection() {
+        lassoDrawing = false;
+        lassoPoints = [];
+        el.aiLassoOverlay.classList.add('hidden');
+      }
+
+      function redrawLasso() {
+        const c = el.aiLassoCanvas;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        if (lassoPoints.length < 2) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+        for (let i = 1; i < lassoPoints.length; i++) {
+          ctx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
+        }
+        ctx.strokeStyle = '#6366f1';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(99, 102, 241, 0.16)';
+        ctx.fill();
+        ctx.restore();
+      }
+
+      el.aiLassoCanvas.addEventListener('pointerdown', e => {
+        lassoDrawing = true;
+        lassoPoints = [{ x: e.clientX, y: e.clientY }];
+        el.aiLassoCanvas.setPointerCapture(e.pointerId);
+        redrawLasso();
+      });
+
+      el.aiLassoCanvas.addEventListener('pointermove', e => {
+        if (!lassoDrawing) return;
+        lassoPoints.push({ x: e.clientX, y: e.clientY });
+        redrawLasso();
+      });
+
+      el.aiLassoCanvas.addEventListener('pointerup', () => {
+        if (!lassoDrawing) return;
+        lassoDrawing = false;
+        finishLassoCrop();
+      });
+
+      async function finishLassoCrop() {
+        el.aiLassoOverlay.classList.add('hidden');
+        if (lassoPoints.length < 4) {
+          showToast('Draw a larger circle or shape around the content.');
+          return;
+        }
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        lassoPoints.forEach(p => {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        });
+
+        const selW = maxX - minX;
+        const selH = maxY - minY;
+        if (selW < 18 || selH < 18) {
+          showToast('Selected area is too small. Please draw a wider area.');
+          return;
+        }
+
+        const wrappers = Array.from(el.pagesContainer.querySelectorAll('.pdf-page-wrapper'));
+        let bestWrapper = null;
+        let bestArea = 0;
+
+        for (const w of wrappers) {
+          const r = w.getBoundingClientRect();
+          const ix = Math.max(0, Math.min(maxX, r.right) - Math.max(minX, r.left));
+          const iy = Math.max(0, Math.min(maxY, r.bottom) - Math.max(minY, r.top));
+          const area = ix * iy;
+          if (area > bestArea) {
+            bestArea = area;
+            bestWrapper = w;
+          }
+        }
+
+        if (!bestWrapper || bestArea <= 0) {
+          showToast('Please draw over a PDF page.');
+          return;
+        }
+
+        const pageCanvas = bestWrapper.querySelector('canvas.pdf-page-canvas');
+        const rect = pageCanvas.getBoundingClientRect();
+        const scaleX = pageCanvas.width / rect.width;
+        const scaleY = pageCanvas.height / rect.height;
+
+        const pad = 10;
+        const relLeft = Math.max(0, Math.max(minX, rect.left) - rect.left - pad);
+        const relTop = Math.max(0, Math.max(minY, rect.top) - rect.top - pad);
+        const relRight = Math.min(rect.width, Math.min(maxX, rect.right) - rect.left + pad);
+        const relBottom = Math.min(rect.height, Math.min(maxY, rect.bottom) - rect.top + pad);
+
+        const sx = relLeft * scaleX;
+        const sy = relTop * scaleY;
+        const sw = Math.max(10, (relRight - relLeft) * scaleX);
+        const sh = Math.max(10, (relBottom - relTop) * scaleY);
+
+        // Export crisp un-inverted image of circled region
+        const cropCanvas = document.createElement('canvas');
+        const maxDim = 1280;
+        const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+        cropCanvas.width = Math.round(sw * ratio);
+        cropCanvas.height = Math.round(sh * ratio);
+        const cctx = cropCanvas.getContext('2d');
+        cctx.fillStyle = '#ffffff';
+        cctx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
+        cctx.drawImage(pageCanvas, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+
+        state.aiCropDataUrl = cropCanvas.toDataURL('image/jpeg', 0.88);
+        state.aiCropPageNum = Number(bestWrapper.dataset.pageNumber || state.currentPage);
+        state.aiCropText = '';
+        state.aiExtraAttachment = null;
+        state.aiConversation = [];
+
+        // Also extract underlying PDF text in the circled bounding box (great for DeepSeek & formula accuracy!)
+        try {
+          const page = await state.pdfDoc.getPage(state.aiCropPageNum);
+          const viewport = page.getViewport({ scale: state.scale, rotation: state.rotation });
+          const textContent = await page.getTextContent();
+          const matched = [];
+          for (const item of textContent.items) {
+            if (!item.str || !item.transform) continue;
+            const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+            const ix = tx[4];
+            const iy = tx[5];
+            if (ix >= relLeft - 15 && ix <= relRight + 15 && iy >= relTop - 15 && iy <= relBottom + 15) {
+              matched.push(item.str);
+            }
+          }
+          state.aiCropText = matched.join(' ').trim();
+        } catch (e) { /* image vision still works */ }
+
+        openAiChooserPopup();
+      }
+
+      // ============================================================
+      // AI INTEGRATION MODAL (4+ Permanent API Keys: Gemini, ChatGPT, Claude, DeepSeek, Custom)
+      // ============================================================
+      const AI_SLOTS = [
+        { engine: 'gemini', defaultName: 'Gemini' },
+        { engine: 'openai', defaultName: 'ChatGPT' },
+        { engine: 'claude', defaultName: 'Claude' },
+        { engine: 'deepseek', defaultName: 'DeepSeek' },
+        { engine: 'custom', defaultName: 'Custom AI' }
+      ];
+
+      function openAiIntegrationModal() {
+        el.selectAiLang.value = state.aiLang;
+        renderSavedAiList();
+        el.aiIntegrationModal.classList.remove('hidden');
+        el.aiIntegrationModal.classList.add('flex');
+      }
+
+      function closeAiIntegrationModal() {
+        el.aiIntegrationModal.classList.add('hidden');
+        el.aiIntegrationModal.classList.remove('flex');
+      }
+
+      function renderSavedAiList() {
+        el.savedAiCount.textContent = String(state.aiProfiles.length);
+        AI_SLOTS.forEach(slot => {
+          const prof = state.aiProfiles.find(p => p.engine === slot.engine);
+          const nameInput = document.getElementById('name-slot-' + slot.engine);
+          const keyInput = document.getElementById('key-slot-' + slot.engine);
+          const statusBadge = document.getElementById('status-slot-' + slot.engine);
+          const clearBtn = document.getElementById('clear-slot-' + slot.engine);
+
+          if (prof) {
+            if (nameInput) nameInput.value = prof.name || slot.defaultName;
+            if (keyInput) keyInput.value = prof.apiKey || '';
+            if (statusBadge) statusBadge.classList.remove('hidden');
+            if (clearBtn) clearBtn.classList.remove('hidden');
+            if (slot.engine === 'custom') {
+              el.urlSlotCustom.value = prof.customUrl || '';
+              el.modelSlotCustom.value = prof.customModel || '';
+            }
+          } else {
+            if (nameInput && slot.engine !== 'custom') nameInput.value = slot.defaultName;
+            if (keyInput) keyInput.value = '';
+            if (statusBadge) statusBadge.classList.add('hidden');
+            if (clearBtn) clearBtn.classList.add('hidden');
+          }
+        });
+      }
+
+      // ============================================================
+      // POST-SELECTION AI CHOOSER (Shows ONLY Saved AI Names!)
+      // ============================================================
+      function openAiChooserPopup() {
+        if (state.aiProfiles.length === 0) {
+          showToast('Please add at least 1 AI API key in "AI Integration" first.', 3400);
+          openAiIntegrationModal();
+          return;
+        }
+
+        el.chooserCropThumb.src = state.aiCropDataUrl;
+        el.chooserAiButtons.innerHTML = '';
+
+        state.aiProfiles.forEach(prof => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:border-indigo-500 hover:bg-indigo-50 flex items-center justify-between transition shadow-xs';
+          btn.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0"></span>
+              <span class="text-sm font-bold text-gray-900 truncate">${prof.name}</span>
+            </div>
+            <span class="text-[11px] font-semibold text-indigo-600 uppercase shrink-0">${prof.engine} &rarr;</span>
+          `;
+          btn.addEventListener('click', () => {
+            closeAiChooserPopup();
+            launchHalfScreenAi(prof.id, true);
+          });
+          el.chooserAiButtons.appendChild(btn);
+        });
+
+        el.aiChooserModal.classList.remove('hidden');
+        el.aiChooserModal.classList.add('flex');
+      }
+
+      function closeAiChooserPopup() {
+        el.aiChooserModal.classList.add('hidden');
+        el.aiChooserModal.classList.remove('flex');
+      }
+
+      // ============================================================
+      // HALF-SCREEN MULTIMODAL AI WORKSPACE
+      // ============================================================
+      function getActiveAiProfile() {
+        return state.aiProfiles.find(p => p.id === state.activeAiProfileId) || state.aiProfiles[0] || null;
+      }
+
+      function launchHalfScreenAi(profileId, autoExplain = false) {
+        state.activeAiProfileId = profileId;
+        const prof = getActiveAiProfile();
+        if (!prof) return;
+
+        el.aiActiveTitle.textContent = prof.name;
+        el.aiProviderSubtitle.textContent = `${prof.engine.toUpperCase()} • Text, Voice, File & Camera Ready`;
+
+        el.aiMiniWindow.classList.remove('hidden');
+        el.aiMiniWindow.classList.add('flex');
+
+        if (state.aiCropDataUrl) {
+          el.aiCropStrip.classList.remove('hidden');
+          el.aiCropThumb.src = state.aiCropDataUrl;
+          el.aiCropMeta.textContent = `Page ${state.aiCropPageNum} • Directly captured from PDF`;
+        }
+        el.aiExtraAttachmentBadge.classList.add('hidden');
+
+        if (autoExplain) {
+          state.aiConversation = [];
+          el.aiChatLog.innerHTML = '';
+          const initPrompt = state.aiLang === 'bn'
+            ? 'এই সিলেক্ট করা PDF অংশটিতে কী আছে তা সহজ ও পরিষ্কার বাংলায় বুঝিয়ে বলো (সূত্র, ডায়াগ্রাম বা মূল পয়েন্ট থাকলে সহজভাবে ব্যাখ্যা করো)।'
+            : 'Explain clearly what is shown in this selected PDF region, including any key concepts, diagrams, or formulas.';
+          sendAiMessage(initPrompt, true);
+        }
+      }
+
+      function appendChatBubble(role, text) {
+        const wrap = document.createElement('div');
+        wrap.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
+        const bubble = document.createElement('div');
+        bubble.className = role === 'user'
+          ? 'max-w-[86%] px-3 py-2 rounded-2xl rounded-br-sm bg-indigo-600 text-white text-xs sm:text-sm leading-relaxed whitespace-pre-wrap'
+          : 'max-w-[92%] px-3 py-2 rounded-2xl rounded-bl-sm bg-gray-100 text-gray-900 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap';
+        bubble.textContent = text;
+        wrap.appendChild(bubble);
+        el.aiChatLog.appendChild(wrap);
+        el.aiChatLog.scrollTop = el.aiChatLog.scrollHeight;
+        return bubble;
+      }
+
+      async function sendAiMessage(userText, includePdfCrop = false) {
+        if (state.aiBusy) return;
+        const prof = getActiveAiProfile();
+        if (!prof || !prof.apiKey) {
+          showToast('No saved API key found for this AI.');
+          return;
+        }
+
+        state.aiBusy = true;
+        const extraAtt = state.aiExtraAttachment;
+        state.aiExtraAttachment = null;
+        el.aiExtraAttachmentBadge.classList.add('hidden');
+
+        const displayPrompt = includePdfCrop
+          ? (state.aiLang === 'bn' ? 'সিলেক্ট করা PDF অংশটি বুঝিয়ে দাও' : 'Explain selected PDF area')
+          : (extraAtt ? `${userText} [${extraAtt.name}]` : userText);
+        appendChatBubble('user', displayPrompt);
+
+        const thinkingBubble = appendChatBubble('ai', state.aiLang === 'bn' ? `${prof.name} বিশ্লেষণ করছে...` : `${prof.name} is thinking...`);
+
+        // Choose image payload (either extra attached image/camera shot or initial PDF crop)
+        let imageDataUrl = '';
+        if (extraAtt && extraAtt.type === 'image') {
+          imageDataUrl = extraAtt.data;
+        } else if (includePdfCrop && state.aiCropDataUrl) {
+          imageDataUrl = state.aiCropDataUrl;
+        }
+        const imageBase64 = imageDataUrl ? imageDataUrl.split(',')[1] : '';
+
+        let finalText = userText;
+        if (extraAtt && extraAtt.type === 'text') {
+          finalText += '\n\n[Attached File: ' + extraAtt.name + ']\n' + extraAtt.data.slice(0, 6000);
+        }
+        if (includePdfCrop && state.aiCropText) {
+          finalText += '\n\n[Extracted PDF text from selected area]: ' + state.aiCropText;
+        }
+
+        try {
+          let replyText = '';
+
+          if (prof.engine === 'gemini') {
+            const parts = [{ text: finalText }];
+            if (imageBase64) parts.unshift({ inline_data: { mime_type: 'image/jpeg', data: imageBase64 } });
+            state.aiConversation.push({ role: 'user', parts });
+
+            const res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(prof.apiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ contents: state.aiConversation })
+              }
+            );
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error?.message || 'Gemini API error');
+            replyText = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || 'No response.';
+            state.aiConversation.push({ role: 'model', parts: [{ text: replyText }] });
+
+          } else if (prof.engine === 'claude') {
+            const content = [];
+            if (imageBase64) {
+              content.push({
+                type: 'image',
+                source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 }
+              });
+            }
+            content.push({ type: 'text', text: finalText });
+            state.aiConversation.push({ role: 'user', content });
+
+            const res = await fetch('https://api.anthropic.com/v1/messages', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': prof.apiKey,
+                'anthropic-version': '2023-06-01',
+                'anthropic-dangerous-direct-browser-access': 'true'
+              },
+              body: JSON.stringify({
+                model: 'claude-3-5-sonnet-latest',
+                max_tokens: 1024,
+                messages: state.aiConversation
+              })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error?.message || 'Claude API error');
+            replyText = data.content?.map(b => b.text || '').join('\n').trim() || 'No response.';
+            state.aiConversation.push({ role: 'assistant', content: replyText });
+
+          } else if (prof.engine === 'deepseek') {
+            // DeepSeek chat uses extracted text context seamlessly
+            state.aiConversation.push({ role: 'user', content: finalText });
+            const res = await fetch('https://api.deepseek.com/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${prof.apiKey}`
+              },
+              body: JSON.stringify({
+                model: 'deepseek-chat',
+                messages: state.aiConversation
+              })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error?.message || 'DeepSeek API error');
+            replyText = data.choices?.[0]?.message?.content?.trim() || 'No response.';
+            state.aiConversation.push({ role: 'assistant', content: replyText });
+
+          } else {
+            // ChatGPT (OpenAI) or Custom OpenAI-Compatible Endpoint
+            const endpoint = (prof.engine === 'custom' && prof.customUrl)
+              ? prof.customUrl
+              : 'https://api.openai.com/v1/chat/completions';
+            const modelName = (prof.engine === 'custom' && prof.customModel)
+              ? prof.customModel
+              : 'gpt-4o-mini';
+
+            const content = imageDataUrl
+              ? [
+                  { type: 'text', text: finalText },
+                  { type: 'image_url', image_url: { url: imageDataUrl } }
+                ]
+              : finalText;
+            state.aiConversation.push({ role: 'user', content });
+
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${prof.apiKey}`
+              },
+              body: JSON.stringify({
+                model: modelName,
+                messages: state.aiConversation
+              })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error?.message || 'AI API error');
+            replyText = data.choices?.[0]?.message?.content?.trim() || 'No response.';
+            state.aiConversation.push({ role: 'assistant', content: replyText });
+          }
+
+          thinkingBubble.textContent = replyText;
+          el.aiChatLog.scrollTop = el.aiChatLog.scrollHeight;
+          el.aiMiniWindow.dataset.lastReply = replyText;
+
+          if (state.aiVoiceModeActive) {
+            speakText(replyText, () => {
+              if (state.aiVoiceModeActive) startVoiceRecognition();
+            });
+          }
+        } catch (err) {
+          console.error(err);
+          thinkingBubble.textContent = `Error: ${err.message || 'Check your API key or internet connection.'}`;
+        } finally {
+          state.aiBusy = false;
+        }
+      }
+
+      // ============================================================
+      // CAMERA VISION (Live Video Preview + Snapshot to AI)
+      // ============================================================
+      let cameraStream = null;
+      async function openCameraVision() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Camera is not supported in this browser.');
+          return;
+        }
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment' },
+            audio: false
+          });
+          el.aiCameraVideo.srcObject = cameraStream;
+          el.aiCameraBar.classList.remove('hidden');
+        } catch (err) {
+          showToast('Camera permission denied or unavailable.');
+        }
+      }
+
+      function closeCameraVision() {
+        if (cameraStream) {
+          cameraStream.getTracks().forEach(t => t.stop());
+          cameraStream = null;
+        }
+        el.aiCameraVideo.srcObject = null;
+        el.aiCameraBar.classList.add('hidden');
+      }
+
+      el.btnAiCamera.addEventListener('click', () => {
+        if (cameraStream) closeCameraVision();
+        else openCameraVision();
+      });
+
+      el.btnCameraClose.addEventListener('click', closeCameraVision);
+
+      el.btnCameraCapture.addEventListener('click', () => {
+        if (!el.aiCameraVideo.videoWidth) return;
+        const c = document.createElement('canvas');
+        c.width = el.aiCameraVideo.videoWidth;
+        c.height = el.aiCameraVideo.videoHeight;
+        c.getContext('2d').drawImage(el.aiCameraVideo, 0, 0, c.width, c.height);
+        const dataUrl = c.toDataURL('image/jpeg', 0.85);
+        closeCameraVision();
+        state.aiExtraAttachment = { type: 'image', name: 'Camera-Photo.jpg', data: dataUrl };
+        const q = el.inputAiFollowup.value.trim() || (state.aiLang === 'bn' ? 'ক্যামেরার এই ছবিটিতে কী আছে বুঝিয়ে বলো।' : 'Explain what is in this camera photo.');
+        el.inputAiFollowup.value = '';
+        sendAiMessage(q, false);
+      });
+
+      // Attach File / Image inside AI Workspace
+      el.btnAiAttach.addEventListener('click', () => el.aiAttachFileInput.click());
+      el.aiAttachFileInput.addEventListener('change', e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        if (file.type.startsWith('image/')) {
+          reader.onload = () => {
+            state.aiExtraAttachment = { type: 'image', name: file.name, data: reader.result };
+            el.aiExtraAttachmentBadge.textContent = `Attached image: ${file.name}`;
+            el.aiExtraAttachmentBadge.classList.remove('hidden');
+            el.aiCropStrip.classList.remove('hidden');
+          };
+          reader.readAsDataURL(file);
+        } else {
+          reader.onload = () => {
+            state.aiExtraAttachment = { type: 'text', name: file.name, data: String(reader.result || '') };
+            el.aiExtraAttachmentBadge.textContent = `Attached file: ${file.name}`;
+            el.aiExtraAttachmentBadge.classList.remove('hidden');
+            el.aiCropStrip.classList.remove('hidden');
+          };
+          reader.readAsText(file);
+        }
+        el.aiAttachFileInput.value = '';
+      });
+
+      // ============================================================
+      // LIVE VOICE MODE (SPEAK & LISTEN IN BENGALI / ENGLISH)
+      // ============================================================
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognition = null;
+
+      function speakText(rawText, onEnd) {
+        if (!('speechSynthesis' in window)) {
+          if (onEnd) onEnd();
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const clean = (rawText || '').replace(/[#*`>_~]/g, '').replace(/\s+/g, ' ').trim();
+        if (!clean) {
+          if (onEnd) onEnd();
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = state.aiLang === 'bn' ? 'bn-IN' : 'en-IN';
+        utter.rate = 1.0;
+        if (state.aiVoiceModeActive) el.aiVoiceStatusText.textContent = 'Speaking answer...';
+        utter.onend = () => { if (onEnd) onEnd(); };
+        utter.onerror = () => { if (onEnd) onEnd(); };
+        window.speechSynthesis.speak(utter);
+      }
+
+      function startVoiceRecognition() {
+        if (!SpeechRec) {
+          showToast('Voice input is not supported in this browser.', 3200);
+          stopVoiceMode();
+          return;
+        }
+        try {
+          if (recognition) recognition.abort();
+          recognition = new SpeechRec();
+          recognition.lang = state.aiLang === 'bn' ? 'bn-IN' : 'en-IN';
+          recognition.interimResults = false;
+          recognition.maxAlternatives = 1;
+
+          el.aiVoiceStatusText.textContent = state.aiLang === 'bn'
+            ? 'শুনছি... কথা বলুন (বাংলা)'
+            : 'Listening... speak your question';
+
+          recognition.onresult = event => {
+            const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+            if (transcript) {
+              el.aiVoiceStatusText.textContent = 'Thinking...';
+              sendAiMessage(transcript, false);
+            }
+          };
+          recognition.onerror = () => {
+            if (state.aiVoiceModeActive) el.aiVoiceStatusText.textContent = 'Tap Mic to speak again';
+          };
+          recognition.start();
+        } catch (err) {
+          stopVoiceMode();
+        }
+      }
+
+      function toggleVoiceMode() {
+        if (state.aiVoiceModeActive) stopVoiceMode();
+        else {
+          state.aiVoiceModeActive = true;
+          el.aiVoiceStatusBar.classList.remove('hidden');
+          el.aiVoiceStatusBar.classList.add('flex');
+          el.btnAiVoiceMode.classList.add('bg-red-500', 'text-white', 'border-red-500', 'voice-listening');
+          el.btnAiVoiceMode.classList.remove('bg-white', 'text-gray-700');
+          startVoiceRecognition();
+        }
+      }
+
+      function stopVoiceMode() {
+        state.aiVoiceModeActive = false;
+        if (recognition) { try { recognition.abort(); } catch (e) {} }
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        el.aiVoiceStatusBar.classList.add('hidden');
+        el.aiVoiceStatusBar.classList.remove('flex');
+        el.btnAiVoiceMode.classList.remove('bg-red-500', 'text-white', 'border-red-500', 'voice-listening');
+        el.btnAiVoiceMode.classList.add('bg-white', 'text-gray-700');
+      }
+
+      // Event Listeners for AI Integration, Chooser & Half-Screen Workspace
+      el.btnHeaderAiKeys.addEventListener('click', openAiIntegrationModal);
+      el.btnCloseAiModal.addEventListener('click', closeAiIntegrationModal);
+      el.aiIntegrationModal.addEventListener('click', e => {
+        if (e.target === el.aiIntegrationModal) closeAiIntegrationModal();
+      });
+
+      el.selectAiLang.addEventListener('change', () => {
+        state.aiLang = el.selectAiLang.value;
+        persistSetting('chromapdf_ai_lang', state.aiLang);
+      });
+
+      AI_SLOTS.forEach(slot => {
+        const clearBtn = document.getElementById('clear-slot-' + slot.engine);
+        if (clearBtn) {
+          clearBtn.addEventListener('click', () => {
+            state.aiProfiles = state.aiProfiles.filter(p => p.engine !== slot.engine);
+            saveAiProfilesPermanently();
+            renderSavedAiList();
+            showToast(`${slot.defaultName} removed`);
+          });
+        }
+      });
+
+      el.btnSaveAllAis.addEventListener('click', () => {
+        let savedCount = 0;
+        AI_SLOTS.forEach(slot => {
+          const nameInput = document.getElementById('name-slot-' + slot.engine);
+          const keyInput = document.getElementById('key-slot-' + slot.engine);
+          const keyVal = keyInput ? keyInput.value.trim() : '';
+          const nameVal = (nameInput && nameInput.value.trim()) ? nameInput.value.trim() : slot.defaultName;
+
+          if (keyVal) {
+            const idx = state.aiProfiles.findIndex(p => p.engine === slot.engine);
+            const prof = {
+              id: idx >= 0 ? state.aiProfiles[idx].id : ('ai_' + slot.engine),
+              engine: slot.engine,
+              name: nameVal,
+              apiKey: keyVal,
+              customUrl: slot.engine === 'custom' ? el.urlSlotCustom.value.trim() : '',
+              customModel: slot.engine === 'custom' ? el.modelSlotCustom.value.trim() : ''
+            };
+            if (idx >= 0) state.aiProfiles[idx] = prof;
+            else state.aiProfiles.push(prof);
+            savedCount++;
+          }
+        });
+
+        state.aiLang = el.selectAiLang.value;
+        persistSetting('chromapdf_ai_lang', state.aiLang);
+        saveAiProfilesPermanently();
+        renderSavedAiList();
+
+        if (savedCount > 0) {
+          closeAiIntegrationModal();
+          showToast(`${savedCount} AI API key${savedCount > 1 ? 's' : ''} saved permanently!`);
+        } else {
+          showToast('Please paste at least one API key to save.');
+        }
+      });
+
+      el.btnCloseChooser.addEventListener('click', closeAiChooserPopup);
+      el.aiChooserModal.addEventListener('click', e => {
+        if (e.target === el.aiChooserModal) closeAiChooserPopup();
+      });
+
+      el.btnAiAnalyse.addEventListener('click', startLassoSelection);
+      el.fsBtnAi.addEventListener('click', startLassoSelection);
+      el.btnCancelLasso.addEventListener('click', cancelLassoSelection);
+      el.btnAiSwitch.addEventListener('click', () => {
+        stopVoiceMode();
+        closeCameraVision();
+        openAiChooserPopup();
+      });
+      el.btnAiReselect.addEventListener('click', () => {
+        stopVoiceMode();
+        closeCameraVision();
+        el.aiMiniWindow.classList.add('hidden');
+        el.aiMiniWindow.classList.remove('flex');
+        startLassoSelection();
+      });
+      el.btnAiClose.addEventListener('click', () => {
+        stopVoiceMode();
+        closeCameraVision();
+        el.aiMiniWindow.classList.add('hidden');
+        el.aiMiniWindow.classList.remove('flex');
+      });
+
+      el.btnAiSend.addEventListener('click', () => {
+        const q = el.inputAiFollowup.value.trim();
+        if (!q && !state.aiExtraAttachment) return;
+        el.inputAiFollowup.value = '';
+        sendAiMessage(q || 'Analyse this attachment.', false);
+      });
+
+      el.inputAiFollowup.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          const q = el.inputAiFollowup.value.trim();
+          if (!q && !state.aiExtraAttachment) return;
+          el.inputAiFollowup.value = '';
+          sendAiMessage(q || 'Analyse this attachment.', false);
+        }
+      });
+
+      el.btnAiVoiceMode.addEventListener('click', toggleVoiceMode);
+      el.btnStopVoice.addEventListener('click', stopVoiceMode);
+      el.btnAiSpeakLast.addEventListener('click', () => {
+        const last = el.aiMiniWindow.dataset.lastReply;
+        if (last) speakText(last);
+        else showToast('No AI explanation yet.');
+      });
+
+      // Android "Open With ChromaPDF" Bridge
+      window.openPdfFromAndroidBase64 = function (base64, fileName) {
+        try {
+          const bin = atob(base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          loadPdfFromArrayBuffer(bytes.buffer, fileName || 'document.pdf');
+        } catch (e) {
+          showToast('Failed to open PDF from Android.');
+        }
+      };
+
+      // ============================================================
+      // INITIALIZATION (Auto-restore permanent API keys, mode & last PDF)
+      // ============================================================
+      renderCategoryPills();
+      el.rangeBrightness.value = String(state.brightness);
+      el.rangeContrast.value = String(state.contrast);
+      el.valBrightness.textContent = state.brightness + '%';
+      el.valContrast.textContent = state.contrast + '%';
+      applyMode(state.activeModeId, { fromUserClick: false });
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+
+      (async function autoRestoreSession() {
+        try {
+          if (navigator.storage && navigator.storage.persist) {
+            await navigator.storage.persist();
+          }
+        } catch (e) {}
+        await restoreAllPreferencesFromBackup();
+        el.rangeBrightness.value = String(state.brightness);
+        el.rangeContrast.value = String(state.contrast);
+        el.valBrightness.textContent = state.brightness + '%';
+        el.valContrast.textContent = state.contrast + '%';
+        applyMode(state.activeModeId, { fromUserClick: false });
+        renderSavedAiList();
+
+        // Automatically reopen the last PDF at the exact saved page & zoom
+        const savedBytes = await idbGet('last_pdf_bytes');
+        const savedMeta = await idbGet('last_pdf_meta');
+        if (savedBytes && savedMeta && !state.pdfDoc) {
+          await loadPdfFromArrayBuffer(savedBytes, savedMeta.fileName || 'Last-Document.pdf', savedMeta);
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>
